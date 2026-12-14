@@ -8,6 +8,7 @@ import { loadModelCatalog } from "@/hooks/useModelCatalog";
 import { parseAgentEvent } from "@/lib/agent-events";
 import { loadDraft, saveDraft } from "@/lib/drafts";
 import { extractZoteroItemText } from "@/lib/extract-text";
+import { readAttachedImage } from "@/lib/attach-image";
 import { MAX_ATTACHED_IMAGES } from "@/lib/message-images";
 import { deleteMention, insertMention, liveMentions, MENTION_HREF, mentionQuery, mentionRanges, mentionTitle, typedMentionStart, withMentionLinks } from "@/lib/mentions";
 import { isSubmitKey } from "@/lib/keys";
@@ -319,12 +320,7 @@ export const WorkspaceAgent = memo(forwardRef<WorkspaceAgentHandle, Props>(funct
   const attachImages = (files: File[]) => {
     const chosen = files.filter((file) => file.type.startsWith("image/"));
     if (!chosen.length) return;
-    Promise.all(chosen.map((file) => new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(file);
-    }))).then((urls) => {
+    Promise.all(chosen.map(readAttachedImage)).then((urls) => {
       const read = urls.filter((url): url is string => !!url);
       if (!read.length) return;
       setImages((current) => {

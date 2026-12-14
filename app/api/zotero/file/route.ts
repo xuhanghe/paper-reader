@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+
+import { etagMatches, fileETag } from "@/lib/file-etag";
 
 export const runtime = "nodejs";
 
@@ -76,30 +78,41 @@ export async function GET(req: NextRequest) {
       redirect: "manual",
     });
 
+    const headers: Record<string, string> = {
+      "Content-Type": contentType,
+      "X-Filename": encodeURIComponent(filename),
+      // Needed to write annotations back onto this attachment
+      "X-Attachment-Key": attachment.key,
+      // Original page URL for snapshots — kept so re-saves don't lose it
+      ...(attachment.data.url ? { "X-Source-Url": encodeURIComponent(attachment.data.url) } : {}),
+      // The browser may keep the file, and asks each time whether it still
+      // holds the current one; nothing between it and the server may keep it
+      "Cache-Control": "private, no-cache",
+    };
+
     let body: BodyInit;
     if (fileRes.status >= 300 && fileRes.status < 400) {
       const location = fileRes.headers.get("location");
       if (!location?.startsWith("file://")) {
         return Response.json({ error: "Zotero returned an unexpected file location." }, { status: 502 });
       }
-      body = new Uint8Array(await readFile(fileURLToPath(location)));
+      const file = fileURLToPath(location);
+      // Which attachment, and which state of its file. A paper opened again
+      // is answered with "the one you have" rather than with its megabytes —
+      // most of the wait when the reader is hosted on another machine.
+      const { size, mtimeMs } = await stat(file);
+      headers.ETag = fileETag(attachment.key, size, mtimeMs);
+      if (etagMatches(req.headers.get("if-none-match"), headers.ETag)) {
+        return new Response(null, { status: 304, headers });
+      }
+      body = new Uint8Array(await readFile(file));
     } else if (fileRes.ok && fileRes.body) {
       body = fileRes.body;
     } else {
       return Response.json({ error: `Could not fetch the file (${fileRes.status})` }, { status: 502 });
     }
 
-    return new Response(body, {
-      headers: {
-        "Content-Type": contentType,
-        "X-Filename": encodeURIComponent(filename),
-        // Needed to write annotations back onto this attachment
-        "X-Attachment-Key": attachment.key,
-        // Original page URL for snapshots — kept so re-saves don't lose it
-        ...(attachment.data.url ? { "X-Source-Url": encodeURIComponent(attachment.data.url) } : {}),
-        "Cache-Control": "no-cache",
-      },
-    });
+    return new Response(body, { headers });
   } catch {
     return Response.json(
       { error: "Could not reach Zotero. Make sure Zotero is running with the local API enabled." },

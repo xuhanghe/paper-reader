@@ -11,6 +11,7 @@ import { rangesForText } from "@/lib/highlight-dom";
 import { canPaintRanges, groupAt, paintRanges, positionAt, rangeIsLive } from "@/lib/text-highlights";
 import { GrowingTextarea } from "./GrowingTextarea";
 import { CollapsedRail } from "./ResizablePanel";
+import { readAttachedImage } from "@/lib/attach-image";
 import { MAX_ATTACHED_IMAGES, messageImages } from "@/lib/message-images";
 
 type Props = {
@@ -216,12 +217,7 @@ export const ExplainPanel = memo(function ExplainPanel({ annotations, activeId, 
   const attachImages = (files: File[]) => {
     const images = files.filter((file) => file.type.startsWith("image/"));
     if (!images.length) return;
-    Promise.all(images.map((file) => new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(file);
-    }))).then((urls) => {
+    Promise.all(images.map(readAttachedImage)).then((urls) => {
       const read = urls.filter((url): url is string => !!url);
       if (read.length) setComposerImages((current) => [...current, ...read].slice(0, MAX_ATTACHED_IMAGES));
     });
