@@ -468,7 +468,11 @@ const ZOOM_COMMIT_PAUSE_MS = 220;
 // detail canvas at full resolution, which is how pdf.js handles high zoom on
 // phones. Chrome and the desktop app have the memory, and keep pdf.js's own
 // defaults.
-const IS_SAFARI = typeof navigator !== "undefined" && /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Edg\//.test(navigator.userAgent);
+// Every browser on an iPad or iPhone is WebKit under its own name (Chrome
+// there calls itself CriOS), with the same budget, so it counts as Safari.
+const IS_SAFARI = typeof navigator !== "undefined" && /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent);
+// How long the pointer rests on a citation before its reference is drawn
+const REFERENCE_HOVER_INTENT_MS = 250;
 const IS_FIREFOX = typeof navigator !== "undefined" && /\bGecko\/\d/.test(navigator.userAgent);
 // Browsers that restyle the whole document for every font registered with
 // document.fonts: Safari (a quarter second per font with a long panel open)
@@ -1488,7 +1492,13 @@ export const PdfViewer = memo(forwardRef<PdfViewerHandle, Props>(function PdfVie
       cropContext.fillStyle = "#fff";
       cropContext.fillRect(0, 0, crop.width, crop.height);
       cropContext.drawImage(canvas, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
-      return { imageUrl: crop.toDataURL("image/jpeg", 0.9), pageNumber: pageIndex + 1 };
+      const imageUrl = crop.toDataURL("image/jpeg", 0.9);
+      // A whole page at 1.8x is six megabytes of pixels, and a canvas keeps
+      // them until it is collected; a pointer drawn across a paragraph of
+      // citations made a dozen. Sized to nothing, each is given back at once.
+      canvas.width = canvas.height = 0;
+      crop.width = crop.height = 0;
+      return { imageUrl, pageNumber: pageIndex + 1 };
     })().catch(() => null);
     referencePreviewCacheRef.current.set(destination, pending);
     return pending;
@@ -1524,7 +1534,9 @@ export const PdfViewer = memo(forwardRef<PdfViewerHandle, Props>(function PdfVie
           error: data ? undefined : "Reference preview unavailable",
         });
       });
-    }, 140);
+      // Long enough that a pointer merely crossing a citation on its way
+      // somewhere else draws nothing
+    }, REFERENCE_HOVER_INTENT_MS);
   }, [loadReferencePreview]);
 
   const openPdfLink = useCallback((band: ReferenceLinkBand) => {

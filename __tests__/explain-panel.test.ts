@@ -1012,7 +1012,7 @@ describe("jumping between a passage and the question that quoted it", () => {
   let root: Root;
   const refs = { current: {} as Record<string, HTMLDivElement | null> };
 
-  const show = (annotations: Annotation[], streaming?: string) => {
+  const show = (annotations: Annotation[], streaming?: string, isOpen = true) => {
     act(() => {
       root.render(
         createElement(ExplainPanel, {
@@ -1027,7 +1027,7 @@ describe("jumping between a passage and the question that quoted it", () => {
           onReExplainImage: () => {},
           onViewInPdf: () => {},
           annotationRefs: refs,
-          isOpen: true,
+          isOpen,
           onToggle: () => {},
         })
       );
@@ -1072,6 +1072,19 @@ describe("jumping between a passage and the question that quoted it", () => {
     mount();
     assert.ok(marks().length > 0);
     assert.equal(host.querySelectorAll("mark").length, 0, "no element is put into React's DOM");
+  });
+
+  // Folded, the panel is laid out but hidden. A range painted over hidden
+  // text costs WebKit a walk of the panel on every frame of the whole page,
+  // which is what made the reader stand still with the panel shut.
+  test("nothing stays painted in a folded panel, and it is painted again when the panel opens", () => {
+    mount();
+    assert.equal(textOf(marks()), PASSAGE);
+    show([SOURCE, ASKER], undefined, false);
+    assert.equal(marks().length, 0, "folded: no range over hidden text");
+    assert.equal(painted("pr-quote-flash").length, 0);
+    show([SOURCE, ASKER], undefined, true);
+    assert.equal(textOf(marks()), PASSAGE, "open again: underlined as before");
   });
 
   test("it is marked in the conversation it came from, not the one that quoted it", () => {

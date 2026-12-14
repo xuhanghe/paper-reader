@@ -676,6 +676,14 @@ export const ExplainPanel = memo(function ExplainPanel({ annotations, activeId, 
   // updating nodes that were gone — repeated words, or a NotFoundError from
   // insertBefore that took the panel down. A conversation that is streaming is
   // left unpainted while its text is being rewritten.
+  //
+  // Folded, the panel is still laid out behind its rail and nothing in it
+  // shows, so nothing is painted either — and not only because there is no one
+  // to see it. WebKit checks every painted range again on each update of the
+  // page, and for a range over text that is not visible it walks the hidden
+  // panel looking for a place that is: with a score of passages underlined
+  // that was most of a second per frame, for every scroll of the paper, every
+  // hover, every page drawn. The reader stood still with the panel shut.
   useLayoutEffect(() => {
     const containersOf = (id: string) =>
       Array.from(annotationRefs.current[id]?.querySelectorAll("[data-quotable]") ?? []) as HTMLElement[];
@@ -687,6 +695,7 @@ export const ExplainPanel = memo(function ExplainPanel({ annotations, activeId, 
       quoteLinks.map((l) => `${l.id}»${l.text}`).join("|"),
       [...collapsedIds].sort().join(","),
       [...streamingIds].sort().join(","),
+      isOpen ? "" : "folded",
     ].join("#");
     // Still over the words they were painted on: an edit to an answer can
     // move or replace them without changing anything above
@@ -716,10 +725,13 @@ export const ExplainPanel = memo(function ExplainPanel({ annotations, activeId, 
         }
       }
     }
+    // Where each passage is stays known while folded: a jump to one opens the
+    // panel and lands on it
     paintedIn.current = placed;
     quoteRanges.current = painted;
-    paintRanges("pr-quoted", [...painted.values()].flat());
-  }, [annotations, quoteLinks, collapsedIds, streamingIds, annotationRefs]);
+    paintRanges("pr-quoted", isOpen ? [...painted.values()].flat() : []);
+    if (!isOpen) for (const name of ["pr-quoted-hover", "pr-quote-flash"]) paintRanges(name, []);
+  }, [isOpen, annotations, quoteLinks, collapsedIds, streamingIds, annotationRefs]);
 
   // A passage landed on pulses twice, as a message does
   const flashTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
