@@ -145,7 +145,7 @@ const mapLines = (node: MindmapNode | null | undefined, depth = 0, out: string[]
 
 // The app's own folders beside the papers' (a folder with no state.json is
 // passed over anyway)
-const NOT_PAPERS = new Set(["_trace", "_search"]);
+const NOT_PAPERS = new Set(["_trace", "_search", "_ui-state"]);
 
 async function sessionIds(): Promise<string[]> {
   try {

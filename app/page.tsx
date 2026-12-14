@@ -27,6 +27,7 @@ import type { PanelScroll } from "@/components/AskPanel";
 import { SkillsDrawer } from "@/components/SkillsDrawer";
 import { SetupDialog } from "@/components/SetupDialog";
 import { loadOpenTabs, saveOpenTabs, subscribeOpenTabs, upsertOpenTab } from "@/lib/open-tabs";
+import { holdReload } from "@/lib/ui-sync";
 import { cacheDocument, forgetDocument, getCachedDocument } from "@/lib/document-cache";
 import { fetchZoteroDocument } from "@/lib/paper-data";
 import { SearchPalette } from "@/components/SearchPalette";
@@ -165,6 +166,10 @@ export default function Home() {
   }, [zoteroOpen, explainOpen, sidebarOpen, zoteroWidth, explainWidth, mindmapWidth]);
   const [mindmapLoading, setMindmapLoading] = useState(false);
   const [mindmapError, setMindmapError] = useState<string | null>(null);
+  // While an answer or the paper map is arriving, the page is not reloaded
+  // to show what another device changed (lib/ui-sync): that waits for it
+  const arriving = streamingIds.size > 0 || mindmapLoading;
+  useEffect(() => (arriving ? holdReload() : undefined), [arriving]);
   const [pendingZoteroSave, setPendingZoteroSave] = useState<{
     name: string;
     dataUrl: string;

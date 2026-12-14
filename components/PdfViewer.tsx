@@ -8,7 +8,7 @@ import { EventBus, PDFViewer as PdfJsViewer, PDFLinkService, PDFFindController }
 import "pdfjs-dist/web/pdf_viewer.css";
 import { SelectionPopover } from "./SelectionPopover";
 import { CollectionChip } from "./CollectionChip";
-import { loadReadingPosition, saveReadingPosition } from "@/lib/reading-position";
+import { loadReadingPosition, resumeOffset, saveReadingPosition } from "@/lib/reading-position";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useRegionDrag } from "@/hooks/useRegionDrag";
 import { RegionResult } from "@/hooks/useRegionDrag";
@@ -1756,7 +1756,8 @@ export const PdfViewer = memo(forwardRef<PdfViewerHandle, Props>(function PdfVie
         // container is not yet tall (or wide) enough to accept the offsets.
         requestAnimationFrame(() => {
           if (cancelled || !container.isConnected) return;
-          container.scrollTop = resume.scrollTop;
+          // Left on another device, the paper may stand taller or shorter here
+          container.scrollTop = resumeOffset(resume, container.scrollHeight);
           container.scrollLeft = resume.scrollLeft;
         });
       }
@@ -2186,7 +2187,7 @@ export const PdfViewer = memo(forwardRef<PdfViewerHandle, Props>(function PdfVie
     // "page-width" is a rule, not a number: storing the number it happens to
     // resolve to would freeze the paper at one window size.
     const scale = viewer.currentScaleValue === "page-width" ? "page-width" : viewer.currentScale;
-    saveReadingPosition(key, { scrollTop: container.scrollTop, scrollLeft: container.scrollLeft, scale, page: viewer.currentPageNumber });
+    saveReadingPosition(key, { scrollTop: container.scrollTop, scrollLeft: container.scrollLeft, scale, page: viewer.currentPageNumber, height: container.scrollHeight });
   }, []);
 
   useEffect(() => { recordPositionRef.current = recordPosition; }, [recordPosition]);

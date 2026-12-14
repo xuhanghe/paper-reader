@@ -14,6 +14,7 @@
 // Client-only; on the server every read is empty.
 import { normalizeModelSpec, type ProviderId } from "./model-spec";
 import { parseAgentMode, type AgentMode } from "./workspace-modes";
+import { holdReload } from "./ui-sync";
 
 export type AgentTool = { name: string; detail: string; status?: string };
 // A question's images are kept in the workspace and named here by their path
@@ -83,6 +84,9 @@ type Entry = {
   listeners: Set<() => void>;
   // The answer being streamed, for Stop; null when none is
   controller: AbortController | null;
+  // While it streams the page is not reloaded for what another device
+  // changed (lib/ui-sync); this lets go of that
+  letReload: (() => void) | null;
   dirty: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 };
@@ -96,6 +100,7 @@ function entryFor(id: string): Entry {
       snapshot: { chat: parseChat(readJson(`${CHAT_KEY}:${id}`)), streaming: false },
       listeners: new Set(),
       controller: null,
+      letReload: null,
       dirty: false,
       timer: null,
     };
@@ -166,6 +171,7 @@ export function beginRun(id: string): AbortController | null {
   if (entry.controller) return null;
   const controller = new AbortController();
   entry.controller = controller;
+  entry.letReload = holdReload();
   entry.snapshot = { ...entry.snapshot, streaming: true };
   emit(entry);
   return controller;
@@ -188,6 +194,8 @@ export function endRun(id: string, controller: AbortController) {
   entry.controller = null;
   entry.snapshot = { ...entry.snapshot, streaming: false };
   write(id, entry);
+  entry.letReload?.();
+  entry.letReload = null;
   emit(entry);
   release(id, entry);
 }
@@ -201,6 +209,7 @@ export function forgetChat(id: string) {
   const entry = entries.get(id);
   if (entry) {
     entry.controller?.abort();
+    entry.letReload?.();
     if (entry.timer) clearTimeout(entry.timer);
     entries.delete(id);
   }

@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { loadReadingPosition, saveReadingPosition, trim } from "../lib/reading-position.js";
+import { loadReadingPosition, resumeOffset, saveReadingPosition, trim } from "../lib/reading-position.js";
 
 function installStorage() {
   const store = new Map<string, string>();
@@ -87,5 +87,25 @@ describe("trim", () => {
   test("leaves a short list untouched", () => {
     const all = { a: { scrollTop: 1, scrollLeft: 0, scale: 1 as const, at: 1 } };
     assert.deepEqual(trim(all, 3), all);
+  });
+});
+
+// A paper fitted to the window's width stands taller in a wide window than
+// in a narrow one, so an offset taken on one device is a different paragraph
+// on another unless it is read against the height it was taken in.
+describe("the same place in a paper on another device", () => {
+  test("the same window gives the offset back to the pixel", () => {
+    assert.equal(resumeOffset({ scrollTop: 12_345, height: 40_000 }, 40_000), 12_345);
+    assert.equal(resumeOffset({ scrollTop: 12_345, height: 40_000 }, 40_100), 12_345);
+  });
+
+  test("a narrower window, where the paper is shorter, gives the same way down it", () => {
+    assert.equal(resumeOffset({ scrollTop: 10_000, height: 40_000 }, 30_000), 7_500);
+    assert.equal(resumeOffset({ scrollTop: 10_000, height: 40_000 }, 50_000), 12_500);
+  });
+
+  test("a position saved before heights were kept is used as it is", () => {
+    assert.equal(resumeOffset({ scrollTop: 10_000 }, 30_000), 10_000);
+    assert.equal(resumeOffset({ scrollTop: 10_000, height: 40_000 }, 0), 10_000);
   });
 });

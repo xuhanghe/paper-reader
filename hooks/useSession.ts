@@ -7,6 +7,7 @@ import { fetchZoteroDocument } from "@/lib/paper-data";
 import { sessionIdFor, legacySessionIdFor } from "@/lib/session-id";
 import { uid } from "@/lib/uid";
 import { imageFields } from "@/lib/message-images";
+import { holdReload, noteSessionSaved } from "@/lib/ui-sync";
 
 const DEFAULT_STATE: SessionState = {
   pdfName: "",
@@ -59,10 +60,32 @@ function letGo(id: string) {
   released.add(id);
 }
 
+// While a save is on its way the page is not reloaded for what another
+// device changed (lib/ui-sync); once it lands, the other devices' pages are
+// told their copy of this paper is the older one
 async function send(id: string, request: SaveRequest): Promise<boolean> {
-  const res = await fetch("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: request.body });
-  if (res.ok && request.document && !released.has(id)) documentSent.set(id, request.document);
-  return res.ok;
+  const letReload = holdReload();
+  try {
+    const res = await fetch("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: request.body });
+    if (res.ok && request.document && !released.has(id)) documentSent.set(id, request.document);
+    if (res.ok) noteSessionSaved(id);
+    return res.ok;
+  } finally {
+    letReload();
+  }
+}
+
+// A save waiting out its delay holds a reload off the same way, so one that
+// was coming is never lost to it. Returns the cancel.
+function saveSoon(save: () => unknown): () => void {
+  const letReload = holdReload();
+  const timer = setTimeout(() => {
+    void Promise.resolve().then(save).finally(letReload);
+  }, AUTOSAVE_DELAY_MS);
+  return () => {
+    clearTimeout(timer);
+    letReload();
+  };
 }
 
 // Stable per-paper session id: the Zotero item key when the paper lives in
@@ -94,7 +117,8 @@ export function useSession() {
   // streaming, a session id yet to arrive. Their state keeps advancing here,
   // out of sight, and is what the reader sees when they come back.
   const parkedRef = useRef<Map<string, SessionState>>(new Map());
-  const parkedSaves = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Each is the cancel of a save waiting out its delay (saveSoon)
+  const parkedSaves = useRef<Map<string, () => void>>(new Map());
   // Papers whose saved conversation is in hand — loaded, or known not to
   // exist. Opening a paper starts from an empty session and fetches the
   // saved one; until that answers, nothing is written for the paper. A flush
@@ -120,26 +144,26 @@ export function useSession() {
     const parked = parkedRef.current.get(forPaper);
     if (!parked) return;
     parkedRef.current.set(forPaper, fn(parked));
-    clearTimeout(parkedSaves.current.get(forPaper));
+    parkedSaves.current.get(forPaper)?.();
     parkedSaves.current.set(
       forPaper,
-      setTimeout(() => {
+      saveSoon(() => {
         parkedSaves.current.delete(forPaper);
         const latest = parkedRef.current.get(forPaper);
-        if (latest) persist(forPaper, latest);
-      }, AUTOSAVE_DELAY_MS)
+        if (latest) return persist(forPaper, latest);
+      })
     );
   }, [persist]);
 
   // A closed tab has nothing to come back to: write what its parked copy
   // holds and let it go — its document included, which nothing else holds
   const forgetPaper = useCallback((id: string) => {
-    const timer = parkedSaves.current.get(id);
+    const cancelSave = parkedSaves.current.get(id);
     const parked = parkedRef.current.get(id);
     parkedSaves.current.delete(id);
     parkedRef.current.delete(id);
-    if (timer) {
-      clearTimeout(timer);
+    if (cancelSave) {
+      cancelSave();
       if (parked) persist(id, parked);
     }
     // The paper on screen is saved once more on the way out; its copy here
@@ -237,7 +261,7 @@ export function useSession() {
     if (!hydrated || restoring || !session.pdfName || !session.pdfDataUrl) return;
     if (!restoredRef.current.has(sessionIdFor(session.pdfName, session.zoteroKey))) return;
     const id = sessionIdFor(session.pdfName, session.zoteroKey);
-    const t = setTimeout(() => {
+    return saveSoon(() => {
       try { localStorage.setItem(LAST_SESSION_KEY, id); } catch {}
       // Zero-copy: papers that live in Zotero are saved without the document
       // bytes — only the conversation context is stored locally — and a local
@@ -245,9 +269,8 @@ export function useSession() {
       const request = saveRequest(id, session);
       if (lastSaved.get(id) === request.key && !request.document) return;
       lastSaved.set(id, request.key);
-      send(id, request).catch(() => {});
-    }, AUTOSAVE_DELAY_MS);
-    return () => clearTimeout(t);
+      return send(id, request).catch(() => {});
+    });
   }, [session, hydrated, restoring]);
 
   // Show the document immediately; merge any saved conversation in the background
@@ -270,7 +293,7 @@ export function useSession() {
     const parked = parkedRef.current.get(id);
     if (parked) {
       parkedRef.current.delete(id);
-      clearTimeout(parkedSaves.current.get(id));
+      parkedSaves.current.get(id)?.();
       parkedSaves.current.delete(id);
       setSession({
         ...parked,

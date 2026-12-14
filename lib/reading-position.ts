@@ -18,6 +18,10 @@ export type ReadingPosition = {
   /** pdf.js scale, or "page-width" for the fit-to-width default */
   scale: number | "page-width";
   page?: number;
+  // How tall the whole paper stood when the offset was taken. At
+  // "page-width" that depends on how wide the window is, so the same offset
+  // is a different paragraph on another device; see resumeOffset.
+  height?: number;
 };
 
 const KEY = "paper-reader:reading-positions:v1";
@@ -41,12 +45,27 @@ export function loadReadingPosition(paperId: string | undefined): ReadingPositio
   if (!paperId) return null;
   const entry = readAll()[paperId];
   if (!entry || typeof entry.scrollTop !== "number") return null;
-  return {
+  const position: ReadingPosition = {
     scrollTop: entry.scrollTop,
     scrollLeft: typeof entry.scrollLeft === "number" ? entry.scrollLeft : 0,
     scale: entry.scale ?? "page-width",
     page: entry.page,
   };
+  if (typeof entry.height === "number" && entry.height > 0) position.height = entry.height;
+  return position;
+}
+
+/**
+ * Where to scroll to, in a paper now standing `height` tall, to be at the
+ * place a saved offset meant. The same window gives the same height and the
+ * offset back unchanged; a narrower or wider one — the paper left on one
+ * device and opened on another — gives the same way down the paper.
+ */
+export function resumeOffset(position: Pick<ReadingPosition, "scrollTop" | "height">, height: number): number {
+  if (!position.height || !(height > 0)) return position.scrollTop;
+  const ratio = height / position.height;
+  // Within a hair of the same: the offset as it was, to the pixel
+  return Math.abs(ratio - 1) < 0.005 ? position.scrollTop : Math.round(position.scrollTop * ratio);
 }
 
 export function saveReadingPosition(paperId: string | undefined, position: ReadingPosition, now = Date.now()): void {
