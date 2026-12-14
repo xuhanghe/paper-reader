@@ -1,10 +1,12 @@
-// What the launcher (scripts/start.mjs) decides before it starts anything:
-// whether the reader is already running, and where Zotero is and how to start
-// it. Kept apart from start.mjs so it can be tested without starting either.
+// What the launchers (scripts/start.mjs, scripts/host.mjs) decide before they
+// start anything: whether the reader is already running, where Zotero is and
+// how to start it, and — for a hosted reader — whether its owner is named and
+// whether the build is behind the sources. Kept apart from the launchers so
+// it can be tested without starting anything.
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -76,4 +78,52 @@ export async function startZotero(platform = process.platform) {
   child.on("error", () => {});
   child.unref();
   return "Starting Zotero…";
+}
+
+// ── Hosting (scripts/host.mjs) ─────────────────────────────────────────────
+
+/**
+ * launchd and ssh start a program with a bare PATH. The places Node, npm and
+ * the agent CLIs install to, appended when they exist and are not there yet.
+ * @param {Record<string, string | undefined>} [env] @param {string} [home] @param {(dir: string) => boolean} [exists]
+ */
+export function hostPath(env = process.env, home = homedir(), exists = existsSync) {
+  const have = (env.PATH ?? "").split(delimiter).filter(Boolean);
+  const extra = ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".local", "bin"), join(home, ".volta", "bin"), join(home, ".bun", "bin"), join(home, ".npm-global", "bin")];
+  for (const dir of extra) if (!have.includes(dir) && exists(dir)) have.push(dir);
+  return have.join(delimiter);
+}
+
+/**
+ * A hosted reader answers only the Tailscale logins it is given (lib/access-gate).
+ * They come from the environment, or from .env.local, which Next reads.
+ * @param {Record<string, string | undefined>} env @param {string} [envFile] the text of .env.local
+ */
+export function ownerNamed(env, envFile = "") {
+  if (env.PAPER_READER_ALLOWED_LOGINS?.trim()) return true;
+  return /^[ \t]*PAPER_READER_ALLOWED_LOGINS=[ \t]*["']?[^\s"'#]/m.test(envFile);
+}
+
+// What a production build is made from
+const BUILD_SOURCES = ["app", "components", "hooks", "lib", "types", "public", "proxy.ts", "next.config.ts", "package.json", "package-lock.json", "tsconfig.json", "postcss.config.mjs"];
+
+/** No build yet, or something it is made from has changed since. */
+export function buildIsStale(root) {
+  let built;
+  try {
+    built = statSync(join(root, ".next", "BUILD_ID")).mtimeMs;
+  } catch {
+    return true;
+  }
+  const newer = (file) => {
+    let stat;
+    try {
+      stat = statSync(file);
+    } catch {
+      return false;
+    }
+    if (!stat.isDirectory()) return stat.mtimeMs > built;
+    return readdirSync(file).some((name) => name !== ".DS_Store" && newer(join(file, name)));
+  };
+  return BUILD_SOURCES.some((name) => newer(join(root, name)));
 }

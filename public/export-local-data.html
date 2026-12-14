@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Export local data</title>
+<style>
+:root { --bg: #14161a; --ink: #e6edf3; --muted: #9aa4af; --line: #2a2f37; --accent: #e1c369; --ok: #8fd19e; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.55 -apple-system, system-ui, sans-serif; margin: 0; padding: 40px 16px; }
+main { max-width: 680px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 0 0 6px; }
+p { color: var(--muted); margin: 0 0 18px; }
+ul { padding-left: 18px; margin: 0 0 22px; }
+li { margin: 3px 0; }
+code { background: #1d2127; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+button { background: var(--accent); color: #1a1a1a; border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 600; font-size: 15px; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+.ok { color: var(--ok); }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<h1>Export Paper Reader's local data</h1>
+<p>Part of what Paper Reader remembers lives in this browser, for this address only: the workspaces and their conversations, open tabs, reading positions, drafts and panel layout. Opened from another address, the Reader starts without them. This page saves them to one file, which <code>/restore-local-data.html</code> at the new address puts back. Nothing is changed here and nothing is sent anywhere.</p>
+<p>This address: <code id="origin"></code></p>
+<ul id="found"></ul>
+<button id="go" disabled>Download the snapshot</button>
+<p id="result" style="margin-top: 18px"></p>
+<script>
+const parse = (v, f) => { try { return v == null ? f : JSON.parse(v); } catch { return f; } };
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+
+function snapshot() {
+  const data = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith("paper-reader:")) data[key] = localStorage.getItem(key);
+  }
+  return data;
+}
+
+function describe(data) {
+  const notes = [];
+  const workspaces = parse(data["paper-reader:research-workspaces:v1"], []);
+  for (const w of workspaces) {
+    const chat = parse(data["paper-reader:workspace-chat:" + w.id], null);
+    notes.push("Workspace “" + esc(w.name) + "”: " + plural((w.papers || []).length, "paper") + ", " + plural(chat ? (chat.messages || []).length : 0, "message") + (w.root ? " — folder <code>" + esc(w.root) + "</code>" : ""));
+  }
+  notes.push(plural(parse(data["paper-reader:open-tabs"], []).length, "open Reader tab"));
+  notes.push(plural(Object.keys(parse(data["paper-reader:reading-positions:v1"], {})).length, "reading position"));
+  notes.push(plural(Object.keys(parse(data["paper-reader:drafts:v1"], {})).length, "unsent draft"));
+  const bytes = Object.entries(data).reduce((sum, [k, v]) => sum + k.length + (v || "").length, 0);
+  const entries = Object.keys(data).length;
+  notes.push(entries + (entries === 1 ? " saved entry" : " saved entries") + " in all, about " + Math.max(1, Math.round(bytes / 1024)) + " KB");
+  return notes;
+}
+
+document.getElementById("origin").textContent = location.origin;
+let DATA = {};
+try { DATA = snapshot(); } catch (e) { document.getElementById("result").textContent = "Could not read this browser's storage: " + e.message; }
+const count = Object.keys(DATA).length;
+document.getElementById("found").innerHTML = count
+  ? describe(DATA).map((n) => "<li>" + n + "</li>").join("")
+  : "<li>Nothing is saved for this address in this browser. If you usually open the Reader at another address or port, or in another browser, open this page there.</li>";
+document.getElementById("go").disabled = !count;
+
+document.getElementById("go").onclick = () => {
+  const blob = new Blob([JSON.stringify(DATA)], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "paper-reader-local-data.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  document.getElementById("result").innerHTML = '<span class="ok">Saved as paper-reader-local-data.json.</span> Open <code>/restore-local-data.html</code> at the new address, choose that file, and click Restore.';
+};
+</script>
+</main>
+</body>
+</html>

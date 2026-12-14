@@ -25,6 +25,7 @@ the paper.
 - [Configuration](#configuration)
 - [How it fits together](#how-it-fits-together)
 - [Project layout](#project-layout)
+- [Host it on another machine](#host-it-on-another-machine)
 - [Development](#development)
 - [Known gaps](#known-gaps)
 - [License](#license)
@@ -259,6 +260,7 @@ All optional, in `.env.local`:
 | `OPENCODE_MODEL` | server default | `provider/model` used when OpenCode's default is picked |
 | `OPENCODE_IDLE_MS` | `900000` | Shut the server down after this long idle |
 | `OPENCODE_TIMEOUT_MS` | `180000` | Give up on a single answer after this long |
+| `PAPER_READER_ALLOWED_LOGINS` | — | The Tailscale logins a [hosted reader](#host-it-on-another-machine) answers; unset, there is no check |
 
 ---
 
@@ -361,6 +363,29 @@ Two things the app supplies that a browser tab gets from the shell it was starte
 - **A data folder.** Started from a shell, the reader keeps its sessions, workspaces and `.env.local` in the working directory. The app keeps them in a folder of your choosing instead — Paper Reader ▸ Data Folder… in the menu — and reads that folder's `.env.local` for its settings. Until one is chosen it uses `~/Library/Application Support/Paper Reader/data`. To keep using sessions made from a checkout, choose the checkout folder.
 
 The app is unsigned; on first launch macOS may ask you to allow it in System Settings ▸ Privacy & Security. The `PAPER_READER_HOME` environment variable sets the data folder for a server started any other way.
+
+## Host it on another machine
+
+The reader can live on a machine that stays on — a Mac mini, a home server — and be read from a laptop or a phone. Zotero, the agents, the sessions and the server are all on that machine; the other devices only bring a browser.
+
+The server has no accounts of its own, and what is behind it is more than papers: the workspace routes read and write files, and the agents run commands. So it is never put on a network directly. `./host` serves it on `127.0.0.1` only, and [Tailscale Serve](https://tailscale.com/kb/1312/serve) is the one way in: it carries the reader to the devices in your tailnet, over HTTPS, and tells the app which Tailscale login each request comes from. The app answers the logins you name and nobody else.
+
+On the host, with Node, Zotero (signed in to the same account as your other machines, so the library follows) and an agent CLI installed:
+
+```bash
+PAPER_READER_ALLOWED_LOGINS=you@example.com ./host    # your Tailscale login; refuses to start without one
+tailscale serve --bg 3000                             # once; it stays on across restarts
+```
+
+Then open `https://<host>.<tailnet>.ts.net` from any of your devices. Serve needs HTTPS certificates turned on for the tailnet (the command prints the link the first time); it is not Funnel, and nothing is reachable from the internet.
+
+`./host` builds when the sources have changed since the last build and serves the production build, so updating is: change the sources, start it again. To keep it running on a Mac, give launchd a user agent in `~/Library/LaunchAgents` whose program is `node` followed by the full path of `scripts/host.mjs`, with `PAPER_READER_ALLOWED_LOGINS` in its environment — an agent rather than a daemon, because Zotero and the CLIs' sign-ins belong to your login session. If the checkout is under Desktop or Documents, macOS asks once, on that machine's screen, whether `node` may read the folder.
+
+What changes when the browser is not on the machine the server runs on:
+
+- **What the browser remembers stays with the address.** Open tabs, the panels, reading positions, drafts, and the workspaces with their conversations are kept by the browser, for the address it opened: a new address starts without them. `/export-local-data.html` at the old address saves them to a file, and `/restore-local-data.html` at the new one puts them back.
+- **Folders are the host's.** A workspace's folder is a path on the host, typed in; the "Choose…" buttons open their dialog on the host's screen, not yours. The same goes for the setup assistant's sign-in windows.
+- **Zotero is the host's.** New papers reach it through Zotero's own sync from wherever you save them.
 
 ## Development
 

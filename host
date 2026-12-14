@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Paper Reader served from this machine to its owner's other devices.
+#
+#   PAPER_READER_ALLOWED_LOGINS=you@example.com ./host
+#   tailscale serve --bg 3000
+#
+# Where ./start is for reading on the machine you sit at, this is for a machine
+# that stays on (a Mac mini, a home server) and is read from a laptop or a
+# phone. It starts Zotero when it is installed and not running, installs the
+# dependencies and builds whenever the sources have changed, and serves the
+# production build on 127.0.0.1 — loopback only, so nothing on the local
+# network reaches it. The way in is Tailscale Serve, which tells the app which
+# Tailscale login each request comes from; the app answers only the logins in
+# PAPER_READER_ALLOWED_LOGINS (yours; several are separated by commas), and
+# this refuses to start without one.
+#
+#   PORT=3100 ./host               # another port (give tailscale serve the same)
+#   PAPER_READER_NO_ZOTERO=1 ./host
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# A terminal started by launchd or ssh can miss the places Node installs to
+for dir in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/.volta/bin" "$HOME/.nvm/versions/node"/*/bin "$HOME/.fnm/aliases/default/bin"; do
+  [ -d "$dir" ] && case ":$PATH:" in *":$dir:"*) ;; *) PATH="$PATH:$dir" ;; esac
+done
+export PATH
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "Paper Reader needs Node.js 20 or newer, and this machine has none (https://nodejs.org)."
+  exit 1
+fi
+major="$(node -p 'process.versions.node.split(".")[0]')"
+if [ "$major" -lt 20 ]; then
+  echo "Paper Reader needs Node.js 20 or newer; this is $(node --version)."
+  exit 1
+fi
+
+exec node scripts/host.mjs

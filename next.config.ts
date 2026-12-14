@@ -14,6 +14,14 @@ const nextConfig: NextConfig = {
     return [{ source: "/_next/static/:path*", headers: [{ key: "Cache-Control", value: "no-store, must-revalidate" }] }];
   },
   devIndicators: false,
+  experimental: {
+    // proxy.ts runs in front of every request, and with a proxy Next keeps
+    // only the first 10 MB of a request body unless told otherwise — silently,
+    // the route then reads a cut-off body. A local paper is sent to the
+    // sessions route whole, as a data URL, and a scanned book is larger than
+    // that.
+    proxyClientMaxBodySize: "512mb",
+  },
   turbopack: {
     resolveAlias: {
       canvas: "./empty-module.ts",

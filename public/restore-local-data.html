@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restore local data</title>
+<style>
+:root { --bg: #14161a; --ink: #e6edf3; --muted: #9aa4af; --line: #2a2f37; --accent: #e1c369; --ok: #8fd19e; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.55 -apple-system, system-ui, sans-serif; margin: 0; padding: 40px 16px; }
+main { max-width: 680px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 0 0 6px; }
+p { color: var(--muted); margin: 0 0 18px; }
+ul { padding-left: 18px; margin: 0 0 22px; }
+li { margin: 3px 0; }
+input[type=file] { margin: 0 0 20px; color: var(--muted); }
+button { background: var(--accent); color: #1a1a1a; border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 600; font-size: 15px; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+.ok { color: var(--ok); }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<h1>Restore Paper Reader's local data</h1>
+<p>Choose the recovered file. This page shows what it will put back, merged with what you have done since; nothing changes until you click Restore. The file is read here, in this browser, and sent nowhere.</p>
+<input type="file" id="file" accept=".json,application/json">
+<ul id="plan"></ul>
+<button id="go" disabled>Restore</button>
+<p id="result" style="margin-top: 18px"></p>
+<script>
+let OLD = null;
+const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const parse = (v, f) => { try { return v == null ? f : JSON.parse(v); } catch { return f; } };
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+function plan() {
+  const writes = {}, removes = [], notes = [];
+  // Workspaces: the old ones back; one made since for the same folder, with
+  // no conversation in it, is a duplicate of one coming back
+  const oldWs = parse(OLD["paper-reader:research-workspaces:v1"], []);
+  const nowWs = parse(get("paper-reader:research-workspaces:v1"), []);
+  const oldRoots = new Set(oldWs.map((w) => w.root));
+  const keep = [...oldWs];
+  for (const w of nowWs) {
+    if (oldWs.some((o) => o.id === w.id)) continue;
+    const chat = parse(get("paper-reader:workspace-chat:" + w.id), { messages: [] });
+    if (oldRoots.has(w.root) && !(chat.messages || []).length) {
+      for (const prefix of ["paper-reader:workspace-docs:v1:", "paper-reader:workspace-mode:v1:", "paper-reader:workspace-active-doc:v1:", "paper-reader:workspace-chat:", "paper-reader:workspace-agent:v1:"]) removes.push(prefix + w.id);
+      notes.push("Drop the empty duplicate “" + w.name + "” made after the wipe");
+    } else keep.push(w);
+  }
+  writes["paper-reader:research-workspaces:v1"] = JSON.stringify(keep);
+  for (const w of oldWs) {
+    const chat = parse(OLD["paper-reader:workspace-chat:" + w.id], null);
+    const papers = (w.papers || []).length;
+    notes.push("Workspace “" + w.name + "”: " + papers + " paper" + (papers === 1 ? "" : "s") + ", " + (chat ? (chat.messages || []).length : 0) + " messages");
+  }
+  if (OLD["paper-reader:active-workspace:v1"]) writes["paper-reader:active-workspace:v1"] = OLD["paper-reader:active-workspace:v1"];
+  // Reader tabs: the old ones, then any opened since
+  const oldTabs = parse(OLD["paper-reader:open-tabs"], []);
+  const nowTabs = parse(get("paper-reader:open-tabs"), []);
+  const tabs = [...oldTabs, ...nowTabs.filter((t) => !oldTabs.some((o) => o.id === t.id))];
+  writes["paper-reader:open-tabs"] = JSON.stringify(tabs);
+  notes.push("Reader tabs: " + tabs.length + " (" + oldTabs.length + " from before, " + (tabs.length - oldTabs.length) + " opened since)");
+  // Positions and scroll: merged, what was set since wins
+  for (const k of ["paper-reader:reading-positions:v1", "paper-reader:ask-scroll:v1"]) {
+    if (OLD[k] != null) writes[k] = JSON.stringify({ ...parse(OLD[k], {}), ...parse(get(k), {}) });
+  }
+  notes.push("Reading positions and conversation scroll, merged");
+  // Panel layout: as you had it
+  for (const k of ["paper-reader:layout", "paper-reader:workspace-layout:v1"]) if (OLD[k] != null) writes[k] = OLD[k];
+  // Everything else that is gone comes back as it was
+  let back = 0;
+  for (const [k, v] of Object.entries(OLD)) {
+    if (k in writes || !k.startsWith("paper-reader:")) continue;
+    if (get(k) == null) { writes[k] = v; back++; }
+  }
+  notes.push(back + " other saved entries (conversations, open documents, modes) as they were");
+  return { writes, removes, notes };
+}
+
+document.getElementById("file").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    OLD = JSON.parse(await file.text());
+    if (!OLD["paper-reader:research-workspaces:v1"] && !OLD["paper-reader:open-tabs"]) throw new Error("This is not a Paper Reader snapshot.");
+  } catch (e) {
+    OLD = null;
+    document.getElementById("plan").innerHTML = "<li>" + esc(e.message) + "</li>";
+    document.getElementById("go").disabled = true;
+    return;
+  }
+  document.getElementById("plan").innerHTML = plan().notes.map((n) => "<li>" + esc(n) + "</li>").join("");
+  document.getElementById("go").disabled = false;
+};
+
+document.getElementById("go").onclick = () => {
+  const fresh = plan();
+  try {
+    for (const [k, v] of Object.entries(fresh.writes)) if (v != null) localStorage.setItem(k, v);
+    for (const k of fresh.removes) localStorage.removeItem(k);
+  } catch (e) {
+    document.getElementById("result").textContent = "Could not write: " + e.message;
+    return;
+  }
+  document.getElementById("go").disabled = true;
+  document.getElementById("result").innerHTML = '<span class="ok">Restored.</span> Reload any other Paper Reader tab before using it, then open <a href="/workspace">the Workspace</a> or <a href="/">the Reader</a>.';
+};
+</script>
+</main>
+</body>
+</html>
