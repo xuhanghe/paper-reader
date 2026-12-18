@@ -149,13 +149,21 @@ never the record themselves: delete them and they are written again.
 **Your library, as a connector.** An assistant you talk to somewhere else can
 read all of this: the reader serves it at `/api/mcp` over the Model Context
 Protocol. It gets tools that only read — your profile, the list of papers,
-one paper's card, a search over everything you left on the papers, a search
-of the papers' own text, a paper's pages, your conversations as they were
-had, your collections — and is told to start from the notebook, go to the
-record for the evidence, and keep apart what you wrote, what a model answered
-and what a paper says.
+one paper's card and its sections, a search over everything you left on the
+papers, a search of the papers' own text, a paper's pages, your conversations
+as they were had, what you asked, marked and read in a stretch of days, your
+collections — and is told to start from the notebook, go to the record for
+the evidence, and keep apart what you wrote, what a model answered and what a
+paper says.
 
-One tool writes: `add_paper` puts a paper into Zotero, the way the Reader's
+It reads every paper that has a PDF in Zotero, not only those you have
+opened. A paper nobody has opened is read on the host the first time an
+assistant asks for it — the same text the viewer would have kept, kept in the
+same place — and that makes it neither read nor worked on as far as the
+Reader and the notebook are concerned. Its sections are the PDF's own
+bookmarks, where it has them; nothing is guessed from the text.
+
+Two tools write. `add_paper` puts a paper into Zotero, the way the Reader's
 own "save to Zotero" does. It takes a PDF and the collection to file it
 under; Zotero works out the title and authors, and the text is kept so the
 assistant can read the paper at once. The PDF is a file on the machine the
@@ -164,8 +172,20 @@ but a browser — or an arXiv id or a link the reader fetches it from. A file
 is not something the reader can open from where it is, so the assistant sends
 it: the tool answers with the `curl` command that posts it to
 `/api/mcp/file`, and `scripts/library-connector.mjs` sends it by itself. A
-paper already in the library is not added twice. It only ever adds: nothing
-in the library can be changed or removed through the connector.
+paper already in the library is not added twice.
+
+`file_paper` puts a paper that is in the library into a collection, or moves
+it out of one into another — a reading queue kept in Zotero as *To read*,
+*Reading*, *Done* — with the move the Reader's own drag and drop makes, so it
+needs `ZOTERO_API_KEY` and is left out without one. It is yours to say yes
+to, each time: the tool is marked as changing what is there, which is what an
+assistant's app asks you about before running it, and its first call changes
+nothing — it answers with what it would do and a code, tells the assistant to
+ask you, and only a second call carrying that code makes the move. The reader
+cannot see whether you were asked; the app's own question is the one that
+cannot be skipped, so leave it on "ask every time" for this tool. Which
+collections a paper is in is all that can be changed through the connector,
+and nothing can be removed.
 
 Where the reader itself fetches from is limited on purpose. An assistant picks the address,
 and an assistant that has read a page or a paper written to mislead it could
@@ -176,8 +196,8 @@ NeurIPS, CVF, ACM, IEEE and the like (`PAPER_SOURCES` in
 `lib/library-actions.ts`) — and no redirect leads away from them.
 `PAPER_READER_CONNECTOR_ADD=any` lifts that: any public address then, and web
 pages too (`as: "page"`, rendered to a PDF as "open a URL" does), though
-still never the host itself, its network or the tailnet. `off` leaves the
-tool out, and the assistant with tools that only read.
+still never the host itself, its network or the tailnet. `off` leaves both
+writing tools out, and the assistant with tools that only read.
 
 *Connect an assistant* at the foot of the Knowledge page has the command for
 your reader's address:
@@ -329,7 +349,7 @@ All optional, in `.env.local`:
 | `PAPER_READER_ALLOWED_LOGINS` | — | The Tailscale logins a [hosted reader](#host-it-on-another-machine) answers; unset, there is no check |
 | `PAPER_READER_KNOWLEDGE_AT` | `03:30` hosted, else off | The time of day the knowledge base is brought up to date by itself; `off` for never |
 | `PAPER_READER_KNOWLEDGE_MODEL` | `claude:opus` | The Claude model that writes the cards and the profile |
-| `PAPER_READER_CONNECTOR_ADD` | papers from where they are published | What a connected assistant may add to the library: `any` for any public address and web pages too, `off` for nothing |
+| `PAPER_READER_CONNECTOR_ADD` | papers from where they are published | What a connected assistant may add to the library: `any` for any public address and web pages too, `off` for nothing — and no filing either |
 
 ---
 
@@ -419,9 +439,11 @@ lib/
   knowledge-digest.ts   one pass: the cards behind their sources, then the profile
   knowledge-run.ts      the pass over this library, one at a time, and nightly
   library-tools.ts      what an assistant outside the Reader reads the library with
-  library-actions.ts    what it adds to the library with: a paper, as a file or by its address
+  library-actions.ts    what it adds to the library with — a paper, as a file or by its address — and files a paper with
   library-source.ts     this library, handed to those tools
   zotero-save.ts        saving into Zotero and finding it there again, for the Reader and the connector alike
+  zotero-file.ts        the file a paper is read from, for the viewer and for the server reading a paper nobody has opened
+  zotero-collections.ts which collections a paper is in, and moving it between them, for the Reader and the connector alike
   fetch-page.ts         a URL as HTML or as a PDF, plainly or through Chrome
   public-url.ts         fetching an address someone else chose: public ones only
   pdf-text.ts           a PDF's text as the Reader keeps it, the same in the viewer and on the server

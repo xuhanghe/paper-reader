@@ -48,6 +48,8 @@ export type SearchDoc = {
   // Every message of it as shown, for the sentence a result cites and lands
   // on (see landingFor)
   messages?: { index: number; role: "user" | "assistant"; turn?: number; text: string }[];
+  // When a highlight or note was made, where that is known
+  at?: number;
 };
 
 // A workspace as the client knows it: its chat is kept in the browser
@@ -85,10 +87,14 @@ async function zoteroPages(query: string, maxPages = 30): Promise<ZoteroItem[]> 
 }
 
 export type ZoteroLibrary = {
-  items: Map<string, { title: string; authors: string; year: string; abstract: string; collections: string[] }>;
-  notes: { key: string; parent: string; text: string }[];
-  annotations: { key: string; paper: string; text: string; comment: string; page?: number }[];
+  // venue: where it appeared — the journal, the proceedings, the preprint server; addedAt: when it came into the library
+  items: Map<string, { title: string; authors: string; year: string; abstract: string; collections: string[]; venue: string; addedAt?: number }>;
+  notes: { key: string; parent: string; text: string; at?: number }[];
+  annotations: { key: string; paper: string; text: string; comment: string; page?: number; at?: number }[];
 };
+
+// Zotero's own date for when something was added, as a time
+const addedAt = (d: Record<string, unknown>) => Date.parse(String(d.dateAdded ?? "")) || undefined;
 
 export async function readZotero(): Promise<ZoteroLibrary | null> {
   try {
@@ -110,6 +116,8 @@ export async function readZotero(): Promise<ZoteroLibrary | null> {
         year: /\d{4}/.exec(String(d.date ?? ""))?.[0] ?? "",
         abstract: String(d.abstractNote ?? ""),
         collections: (Array.isArray(d.collections) ? (d.collections as string[]) : []).map((k) => collectionName.get(k) ?? "").filter(Boolean),
+        venue: String(d.publicationTitle || d.proceedingsTitle || d.conferenceName || d.repository || d.websiteTitle || d.publisher || "").trim(),
+        addedAt: addedAt(d),
       });
     }
     // An annotation hangs off an attachment; the paper is the attachment's
@@ -119,12 +127,12 @@ export async function readZotero(): Promise<ZoteroLibrary | null> {
       items,
       notes: notes
         .filter((n) => typeof n.data.parentItem === "string" && typeof n.data.note === "string")
-        .map((n) => ({ key: n.key, parent: String(n.data.parentItem), text: stripHtml(String(n.data.note)) })),
+        .map((n) => ({ key: n.key, parent: String(n.data.parentItem), text: stripHtml(String(n.data.note)), at: addedAt(n.data) })),
       annotations: annotations
         .map((a) => {
           let page: number | undefined;
           try { page = Number(JSON.parse(String(a.data.annotationPosition ?? "{}")).pageIndex) + 1 || undefined; } catch { page = undefined; }
-          return { key: a.key, paper: paperOf.get(String(a.data.parentItem)) ?? String(a.data.parentItem), text: String(a.data.annotationText ?? ""), comment: String(a.data.annotationComment ?? ""), page };
+          return { key: a.key, paper: paperOf.get(String(a.data.parentItem)) ?? String(a.data.parentItem), text: String(a.data.annotationText ?? ""), comment: String(a.data.annotationComment ?? ""), page, at: addedAt(a.data) };
         })
         .filter((a) => a.text.trim() || a.comment.trim()),
     };
@@ -291,6 +299,7 @@ async function paperDocs(zotero: ZoteroLibrary | null, inWorkspaces: Map<string,
         where: title,
         text: [h.note, h.text].filter(Boolean).join("\n"),
         locator: { kind: "note", ...place, noteId: h.id, page: h.pageNumber, text: h.text },
+        at: h.createdAt,
       });
     }
     // Zotero's own, for this paper, unless a highlight here already mirrors it
@@ -303,6 +312,7 @@ async function paperDocs(zotero: ZoteroLibrary | null, inWorkspaces: Map<string,
           where: title,
           text: [a.comment, a.text].filter(Boolean).join("\n"),
           locator: { kind: "note", ...place, noteId: `zotero-${a.key}`, page: a.page, text: a.text },
+          at: a.at,
         });
       }
     }
@@ -337,6 +347,7 @@ async function paperDocs(zotero: ZoteroLibrary | null, inWorkspaces: Map<string,
         where: meta.title,
         text: [a.comment, a.text].filter(Boolean).join("\n"),
         locator: { kind: "note", paperId: a.paper, title: meta.title, zoteroKey: a.paper, noteId: `zotero-${a.key}`, page: a.page, text: a.text },
+        at: a.at,
       });
     }
   }
@@ -352,6 +363,7 @@ async function paperDocs(zotero: ZoteroLibrary | null, inWorkspaces: Map<string,
         where: meta.title,
         text: clip(n.text, 4000),
         locator: { kind: "note", paperId: n.parent, title: meta.title, zoteroKey: n.parent, noteId: `zotero-note-${n.key}` },
+        at: n.at,
       });
     }
   }

@@ -18,6 +18,9 @@ export type McpTool = {
   inputSchema: Record<string, unknown>;
   // Set on a tool that changes something; every other tool only reads
   writes?: boolean;
+  // Set, with writes, on a tool that changes what is already there instead of
+  // only adding to it
+  changes?: boolean;
   /** What the tool found, as text. Throwing says it could not do what was asked. */
   run(args: Record<string, unknown>): Promise<string>;
 };
@@ -47,10 +50,12 @@ const failure = (id: Id | undefined, code: number, message: string): Answer => (
 
 // What a tool is said to do, which an assistant's own app goes by when it
 // decides whether to ask before running it. A tool reads, and reads only this
-// library, unless it says it writes: then it adds, never removes, and may
-// fetch from the web.
+// library, unless it says it writes: then it adds, and may fetch from the
+// web. One that also changes what is there is said to — the mark an app asks
+// its user about most readily.
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const WRITES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+const CHANGES = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
 
 async function call(method: string, params: Record<string, unknown>, server: McpServer): Promise<{ result: unknown } | { code: number; message: string }> {
   if (method === "initialize") {
@@ -73,7 +78,7 @@ async function call(method: string, params: Record<string, unknown>, server: Mcp
           title: tool.title,
           description: tool.description,
           inputSchema: tool.inputSchema,
-          annotations: { title: tool.title, ...(tool.writes ? WRITES : READ_ONLY) },
+          annotations: { title: tool.title, ...(tool.writes ? (tool.changes ? CHANGES : WRITES) : READ_ONLY) },
         })),
       },
     };

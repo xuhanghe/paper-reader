@@ -219,7 +219,7 @@ export function KnowledgeShell() {
           {connector && (
             <details className={styles.connect}>
               <summary>Connect an assistant</summary>
-              <p>An assistant on a device that can open this page can read all of this — the profile, the cards, the papers and the conversations — and add a paper to the library when you ask it to. It can change or remove nothing. In Claude Code, once:</p>
+              <p>An assistant on a device that can open this page can read all of this — the profile, the cards, the papers and the conversations — and add a paper to the library when you ask it to, or file one under a collection once you have agreed to that move. It can change nothing else, and remove nothing. In Claude Code, once:</p>
               <code>{connectCommand}</code>
               <button type="button" className={styles.quiet} onClick={() => void copyCommand()}>{copied ? "Copied" : "Copy the command"}</button>
             </details>

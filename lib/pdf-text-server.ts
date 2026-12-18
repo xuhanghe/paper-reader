@@ -1,10 +1,10 @@
-// A PDF's text read on the server, for a paper nobody has opened in the
-// Reader yet: the same text the viewer would have kept (lib/pdf-text.ts),
-// from the same pdf.js, run in Node instead of a browser. Server-only.
-import { documentText, PAPER_TEXT_CHARS } from "@/lib/pdf-text";
+// A PDF read on the server, for a paper nobody has opened in the Reader yet:
+// the same text the viewer would have kept (lib/pdf-text.ts), from the same
+// pdf.js, run in Node instead of a browser — and the list of sections the
+// PDF carries. Server-only.
+import { documentOutline, documentText, PAPER_TEXT_CHARS, type OutlineDocument, type OutlineEntry, type TextDocument } from "@/lib/pdf-text";
 
-/** The text of a PDF given as bytes; "" when nothing can be read out of it (a scan). */
-export async function pdfTextFromBytes(bytes: Uint8Array, maxChars = PAPER_TEXT_CHARS): Promise<{ text: string; pages: number }> {
+async function withPdf<T>(bytes: Uint8Array, read: (doc: TextDocument & OutlineDocument) => Promise<T>): Promise<T> {
   // The build for Node: no DOM, no worker thread. Left to itself pdf.js
   // imports its worker by file name at run time, which a bundled server has
   // no file for; handed the module, it uses that.
@@ -15,11 +15,23 @@ export async function pdfTextFromBytes(bytes: Uint8Array, maxChars = PAPER_TEXT_
   const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: true, disableFontFace: true, isEvalSupported: false, verbosity: 0 });
   const doc = await task.promise;
   try {
-    const text = await documentText(doc, maxChars);
-    return { text: /\S/.test(text.replace(/\[page \d+\]/g, "")) ? text : "", pages: doc.numPages };
+    return await read(doc);
   } finally {
     await task.destroy().catch(() => {});
   }
+}
+
+/** The text of a PDF given as bytes; "" when nothing can be read out of it (a scan). */
+export function pdfTextFromBytes(bytes: Uint8Array, maxChars = PAPER_TEXT_CHARS): Promise<{ text: string; pages: number }> {
+  return withPdf(bytes, async (doc) => {
+    const text = await documentText(doc, maxChars);
+    return { text: /\S/.test(text.replace(/\[page \d+\]/g, "")) ? text : "", pages: doc.numPages };
+  });
+}
+
+/** The sections a PDF lists for itself (its bookmarks); none when it lists none. */
+export function pdfOutlineFromBytes(bytes: Uint8Array): Promise<OutlineEntry[]> {
+  return withPdf(bytes, (doc) => documentOutline(doc));
 }
 
 /** Whether bytes are a PDF, by how every PDF begins. */

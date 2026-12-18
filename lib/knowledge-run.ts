@@ -3,7 +3,7 @@
 // the host), the model it asks (the claude CLI, reading files and nothing
 // else), the one pass at a time this server runs, and the time of night it
 // runs one by itself. The pass is lib/knowledge-digest. Server-only.
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDue, nextDue, scheduledTime, type KnowledgeIndex, type PaperMaterial, type PaperNote, type RunSummary, type WorkspaceTalk } from "@/lib/knowledge";
 import { runDigest, type Progress } from "@/lib/knowledge-digest";
@@ -13,7 +13,7 @@ import { claudeStream } from "@/lib/providers";
 import { readZotero } from "@/lib/search-index";
 import { readWholeThread } from "@/lib/session-recovery";
 import { readMindmapFile, readState, readWithdrawn, SESSIONS_ROOT, withoutWithdrawn } from "@/lib/session-store";
-import { UI_STATE_DIR } from "@/lib/ui-state-store";
+import { readKeptUiState } from "@/lib/ui-state-store";
 import type { ConceptEntry, Highlight, MindmapNode } from "@/types/session";
 
 export const knowledgeStore = () => createKnowledgeStore(path.join(SESSIONS_ROOT, KNOWLEDGE_DIR));
@@ -79,14 +79,7 @@ export async function gatherLibrary(): Promise<{ materials: PaperMaterial[]; zot
  */
 export async function readTalks(): Promise<WorkspaceTalk[]> {
   try {
-    const store = JSON.parse(await readFile(path.join(SESSIONS_ROOT, UI_STATE_DIR, "ui-state.json"), "utf8")) as { keys?: Record<string, { value?: string }> };
-    const value = (key: string): unknown => {
-      try {
-        return JSON.parse(store.keys?.[key]?.value ?? "null");
-      } catch {
-        return null;
-      }
-    };
+    const value = await readKeptUiState();
     const workspaces = value("paper-reader:research-workspaces:v1");
     if (!Array.isArray(workspaces)) return [];
     return workspaces.flatMap((w: { id?: unknown; name?: unknown }) => {

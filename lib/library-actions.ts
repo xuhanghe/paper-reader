@@ -1,12 +1,15 @@
 // What an assistant connected to the library can do to it, beside reading
 // (lib/library-tools.ts): add a paper — one it has this reader fetch, or a
-// PDF sent from its own machine. Each step is the Reader's own — the
-// save into Zotero its "save to Zotero" uses, the page rendering its "open a
-// URL" uses, the text its viewer keeps — handed in, so this file only puts
-// them in order, and is tested against made-up ones. Nothing here changes or
-// removes what is already in the library.
-import type { LibraryPaper } from "@/lib/library-tools";
+// PDF sent from its own machine — and file a paper that is there under a
+// collection, once the user has agreed to that very move. Each step is the
+// Reader's own — the save into Zotero its "save to Zotero" uses, the page
+// rendering its "open a URL" uses, the text its viewer keeps, the move its
+// drag and drop makes — handed in, so this file only puts them in order, and
+// is tested against made-up ones. Nothing here removes anything from the
+// library, and which collections a paper is in is all it changes.
+import { findPaper, type LibraryPaper } from "@/lib/library-tools";
 import type { McpTool } from "@/lib/mcp";
+import type { MoveOutcome } from "@/lib/zotero-collections";
 import { collectionPaths, type Recognition, type SaveOutcome, type TargetsOutcome } from "@/lib/zotero-save";
 
 export type ActionDeps = {
@@ -26,6 +29,16 @@ export type ActionDeps = {
   keepText(id: string, title: string, text: string): Promise<boolean>;
   papers(): Promise<{ papers: LibraryPaper[] }>;
   wait(ms: number): Promise<void>;
+  /** Filing a paper that is in the library; absent on a host with no way to write to Zotero. */
+  filing?: {
+    /** Every collection by its key and its path; null when Zotero is not answering. */
+    collections(): Promise<{ id: string; path: string[] }[] | null>;
+    /** The keys of the collections a paper is in; null when Zotero does not have it, or is not answering. */
+    memberships(key: string): Promise<string[] | null>;
+    move(change: { key: string; from?: string; to: string }): Promise<MoveOutcome>;
+    /** A short code standing for one change: the same for the same change, and not to be guessed. */
+    code(change: string): string;
+  };
 };
 
 class Refusal extends Error {}
@@ -140,7 +153,7 @@ async function addDocument(deps: ActionDeps, doc: { bytes: Uint8Array; name: str
     `Added to Zotero: “${title}”${item && settled ? ` (paper id ${item.key})` : ""}${place.filed ? `, filed under ${place.filed}` : ""}.`,
     asPage ? "Saved as a web page, rendered to PDF." : recognised ? "" : settled ? "Zotero did not recognise it as a published paper, so it carries the file's name; its title and authors can be set in Zotero." : "Zotero is still looking it up: until it has, the paper carries the file's name. list_papers will have it under its title, and its id, shortly.",
     saved.warning ?? "",
-    !settled ? "Its text is read the first time it is opened in the Reader." : !item ? "It is not in the list of papers yet; it will be once Zotero has finished with it." : kept ? `Its text is here: ${read.pages} page${read.pages === 1 ? "" : "s"} (read_paper).` : read.text ? "" : "No text could be read out of the PDF (a scan, perhaps), so read_paper has nothing for it.",
+    !settled ? "Its text is read when read_paper first asks for it." : !item ? "It is not in the list of papers yet; it will be once Zotero has finished with it." : kept ? `Its text is here: ${read.pages} page${read.pages === 1 ? "" : "s"} (read_paper).` : read.text ? "" : "No text could be read out of the PDF (a scan, perhaps), so read_paper has nothing for it.",
     "It has no card: the user has left nothing on it yet.",
   ];
   return lines.filter(Boolean).join("\n");
@@ -269,5 +282,73 @@ export function libraryActions(deps: ActionDeps, { anySource = false, uploadTo =
     },
   };
 
-  return [listCollections, addPaper];
+  // Filing changes what is in the user's library, so it is theirs to say yes
+  // to, each time. The app the assistant runs in asks them before a tool
+  // marked as this one is; and here the first call does nothing but say what
+  // would be done, with a code the second call must bring back — so the
+  // assistant has been told to ask before it is able to do it.
+  const filing = deps.filing;
+  const fileUnder: McpTool = {
+    name: "file_paper",
+    title: "File a paper under a collection",
+    writes: true,
+    changes: true,
+    description: [
+      "Put a paper that is already in the user's Zotero library into a collection, or move it out of one collection into another (from) — how a reading queue is kept there: To read, Reading, Done.",
+      "This changes the user's library, so it takes their yes, each time, and two calls with a message of theirs in between. Called without confirm it changes nothing: it answers with what it would do — which paper and which collections their words were taken to mean — and a code. Show the user that and end your turn. Their having asked for the move is not this yes: they have not yet seen what it came to. Only when their next message agrees, call again with the same paper, to and from, and the code as confirm.",
+      "The other collections the paper is in are left as they are, and nothing is removed from the library. A collection is made in Zotero or in the Reader, not here.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        paper: { type: "string", description: "The paper id, or the paper's title or a distinct part of it." },
+        to: { type: "string", description: "The collection to put it in, by name or path (\"Reading\", \"Security › MPI\"); list_collections has them." },
+        from: { type: "string", description: "The collection to take it out of, for a move. Left out: it is only put into the other." },
+        confirm: { type: "string", description: "The code the first call answered with, once the user has agreed to that change." },
+      },
+      required: ["paper", "to"],
+      additionalProperties: false,
+    },
+    async run(args) {
+      if (!filing) throw new Refusal("Papers cannot be filed from here on this reader.");
+      const paper = findPaper((await deps.papers()).papers, text(args.paper));
+      const key = paper.zoteroKey;
+      if (!key) throw new Refusal(`“${paper.title}” is not in Zotero — it was opened in the Reader only — so it is in no collection and cannot be put in one.`);
+      if (!text(args.to)) throw new Refusal("Say which collection to put it in (to).");
+      const collections = await filing.collections();
+      if (!collections) throw new Refusal("Zotero is not answering on the host. Nothing was changed.");
+      const to = collectionNamed(collections, text(args.to));
+      const from = text(args.from) ? collectionNamed(collections, text(args.from)) : undefined;
+      const [into, outOf] = [to.path.join(" › "), from?.path.join(" › ")];
+      if (from?.id === to.id) throw new Refusal(`${into} is both where it would leave and where it would go. Nothing was changed.`);
+      const memberships = await filing.memberships(key);
+      if (!memberships) throw new Refusal(`Zotero has no “${paper.title}” to file, or is not answering on the host. Nothing was changed.`);
+      const named = `“${paper.title}” (paper id ${paper.id})`;
+      if (from && !memberships.includes(from.id)) {
+        const inNow = collections.filter((c) => memberships.includes(c.id)).map((c) => c.path.join(" › "));
+        throw new Refusal(`${named} is not in ${outOf}; it is in ${inNow.length ? inNow.join(", ") : "no collection"}. Nothing was changed. To put it into ${into} all the same, leave from out.`);
+      }
+      if (!from && memberships.includes(to.id)) return `${named} is in ${into} already. Nothing was changed.`;
+
+      const change = from ? `move ${named} out of ${outOf} and into ${into}` : `put ${named} into ${into}`;
+      const code = filing.code([key, from?.id ?? "", to.id].join("|"));
+      const given = text(args.confirm);
+      if (given !== code) {
+        return [
+          given ? "That is not the code for this change: a code stands for one paper and one move, and a new one is given when the reader has restarted. Nothing has been changed." : "Nothing has been changed yet.",
+          `This would ${change}, in the user's Zotero library. The other collections it is in stay as they are.`,
+          `Show the user exactly that, ask whether to do it, and end your turn: do not call file_paper again before they answer. That they asked for this move does not count — they have not seen which paper and which collections it came to. When their next message says yes, call file_paper again with the same paper, to${from ? " and from" : ""}, and confirm: "${code}".`,
+        ].join("\n");
+      }
+
+      const outcome = await filing.move({ key, from: from?.id, to: to.id });
+      if (!outcome.ok) throw new Refusal(`${outcome.error} Nothing was changed.`);
+      return [
+        `Done: ${named} is ${from ? `now in ${into} and no longer in ${outOf}` : `now in ${into} as well`}.`,
+        "The change was made at zotero.org: Zotero shows it on each of the user's devices after its next sync, and list_papers here follows a moment later.",
+      ].join("\n");
+    },
+  };
+
+  return [listCollections, addPaper, ...(filing ? [fileUnder] : [])];
 }

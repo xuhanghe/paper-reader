@@ -2,7 +2,8 @@
 
 export const ZOTERO_BASE = process.env.ZOTERO_API_URL || "http://127.0.0.1:23119/api/users/0";
 export const CONNECTOR_BASE = process.env.ZOTERO_CONNECTOR_URL || "http://127.0.0.1:23119";
-export const ZOTERO_WEB_API = "https://api.zotero.org";
+// zotero.org; a test names a stand-in for it
+export const ZOTERO_WEB_API = process.env.ZOTERO_WEB_API_URL || "https://api.zotero.org";
 
 // The zotero.org user id, resolved from the local client's library metadata
 let cachedUserId: string | null = null;

@@ -99,6 +99,27 @@ export function createUiStateStore(dir: string, now: () => Date = () => new Date
   return { sync };
 }
 
+/**
+ * What the browsers keep on the host, as it stands in the file, for the parts
+ * of the server that only read it (the notebook, the library's tools): the
+ * answer gives one key's value, parsed, and null for what is not there.
+ */
+export async function readKeptUiState(root: string = SESSIONS_ROOT): Promise<(key: string) => unknown> {
+  let keys: Record<string, { value?: string }> = {};
+  try {
+    keys = (JSON.parse(await readFile(path.join(root, UI_STATE_DIR, FILE), "utf8")) as { keys?: typeof keys }).keys ?? {};
+  } catch {
+    // nothing kept yet
+  }
+  return (key) => {
+    try {
+      return JSON.parse(keys[key]?.value ?? "null");
+    } catch {
+      return null;
+    }
+  };
+}
+
 let shared: ReturnType<typeof createUiStateStore> | null = null;
 
 export function syncUiState(request: SyncRequest): Promise<SyncResponse> {

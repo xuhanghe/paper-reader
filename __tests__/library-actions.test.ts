@@ -199,7 +199,7 @@ describe("add_paper", () => {
     const out = await w.run("add_paper", { url: "2501.00001" });
     assert.equal(w.did("save").length, 1);
     assert.equal(w.did("keepText").length, 0);
-    assert.equal(out, "Added to Zotero: “2501.00001.pdf”.\nZotero is still looking it up: until it has, the paper carries the file's name. list_papers will have it under its title, and its id, shortly.\nIts text is read the first time it is opened in the Reader.\nIt has no card: the user has left nothing on it yet.");
+    assert.equal(out, "Added to Zotero: “2501.00001.pdf”.\nZotero is still looking it up: until it has, the paper carries the file's name. list_papers will have it under its title, and its id, shortly.\nIts text is read when read_paper first asks for it.\nIt has no card: the user has left nothing on it yet.");
   });
 
   test("a paper Zotero did not recognise is an entry of its own, and its text is kept under it", async () => {
@@ -315,5 +315,92 @@ describe("a PDF on the assistant's own machine", () => {
     assert.equal(w.did("save").length, 0);
     await addPdfFile(w.deps, { bytes: PDF });
     assert.equal((w.did("save")[0][1] as { name: string }).name, "paper.pdf");
+  });
+});
+
+describe("filing a paper that is in the library", () => {
+  const SHELVES = [{ id: "KTOREAD1", path: ["To read"] }, { id: "KREADING", path: ["Reading"] }, { id: "KSECMPI1", path: ["Security", "MPI"] }, { id: "KSYSMPI1", path: ["Systems", "MPI"] }];
+  const LOCAL: LibraryPaper = { id: "sorting-notes-pdf", title: "Sorting notes", opened: true };
+  type Filing = NonNullable<ActionDeps["filing"]>;
+  function shelf(given: { isIn?: string[] | null; shelves?: typeof SHELVES | null; move?: Filing["move"] } = {}) {
+    const moves: unknown[] = [];
+    const w = world({
+      papers: [FINCH, LOCAL],
+      filing: {
+        collections: async () => (given.shelves === undefined ? SHELVES : given.shelves),
+        memberships: async () => (given.isIn === undefined ? ["KTOREAD1", "KSECMPI1"] : given.isIn),
+        move: given.move ?? (async (change) => { moves.push(change); return { ok: true, key: change.key, collections: [change.to], moved: !!change.from }; }),
+        // As a host makes it: one code for one change
+        code: (change) => `k-${change.replace(/\|/g, ".")}`,
+      },
+    });
+    return { ...w, moves, file: (args: Record<string, unknown>) => w.run("file_paper", args) };
+  }
+
+  test("is offered only where the host can write to Zotero, and said to change what is there", () => {
+    assert.deepEqual(world().tools.map((t) => t.name), ["list_collections", "add_paper"]);
+    const tool = shelf().tools.find((t) => t.name === "file_paper")!;
+    assert.deepEqual([tool.writes, tool.changes], [true, true]);
+    assert.deepEqual((tool.inputSchema as { required: string[] }).required, ["paper", "to"]);
+  });
+
+  test("the first call changes nothing: it says what would be done, and that the user is to be asked", async () => {
+    const w = shelf();
+    const out = await w.file({ paper: "finch", to: "reading", from: "To read" });
+    assert.deepEqual(out.split("\n"), [
+      "Nothing has been changed yet.",
+      "This would move “FINCH: Encrypted Allreduce over Lossy Links” (paper id FINCH002) out of To read and into Reading, in the user's Zotero library. The other collections it is in stay as they are.",
+      'Show the user exactly that, ask whether to do it, and end your turn: do not call file_paper again before they answer. That they asked for this move does not count — they have not seen which paper and which collections it came to. When their next message says yes, call file_paper again with the same paper, to and from, and confirm: "k-FINCH002.KTOREAD1.KREADING".',
+    ]);
+    assert.deepEqual(w.moves, []);
+  });
+
+  test("with the code that call gave, the move is made: out of the one, into the other", async () => {
+    const w = shelf();
+    const out = await w.file({ paper: "FINCH002", to: "Reading", from: "To read", confirm: "k-FINCH002.KTOREAD1.KREADING" });
+    assert.deepEqual(w.moves, [{ key: "FINCH002", from: "KTOREAD1", to: "KREADING" }]);
+    assert.match(out, /^Done: “FINCH[^”]+” \(paper id FINCH002\) is now in Reading and no longer in To read\.\nThe change was made at zotero\.org/);
+  });
+
+  test("a code is for one paper and one move: another's, or one made up, does nothing", async () => {
+    const w = shelf();
+    for (const confirm of ["k-FINCH002..KREADING", "yes", "k-FINCH002.KTOREAD1.KSYSMPI1"]) {
+      const out = await w.file({ paper: "FINCH002", to: "Reading", from: "To read", confirm });
+      assert.match(out, /^That is not the code for this change[^\n]+Nothing has been changed\.\nThis would move /);
+      assert.ok(out.includes('confirm: "k-FINCH002.KTOREAD1.KREADING"'));
+    }
+    assert.deepEqual(w.moves, []);
+  });
+
+  test("with nothing to leave it is put into the collection as well; one it is in already is left alone", async () => {
+    const w = shelf();
+    assert.match(await w.file({ paper: "FINCH002", to: "Reading" }), /This would put “FINCH[^”]+” \(paper id FINCH002\) into Reading, in the user's Zotero library\.[^\n]+\n[^\n]+with the same paper, to, and confirm: "k-FINCH002\.\.KREADING"\./);
+    assert.match(await w.file({ paper: "FINCH002", to: "Reading", confirm: "k-FINCH002..KREADING" }), /^Done: [^\n]+ is now in Reading as well\./);
+    assert.deepEqual(w.moves, [{ key: "FINCH002", from: undefined, to: "KREADING" }]);
+    assert.equal(await w.file({ paper: "FINCH002", to: "Security › MPI" }), "“FINCH: Encrypted Allreduce over Lossy Links” (paper id FINCH002) is in Security › MPI already. Nothing was changed.");
+  });
+
+  test("a paper that is not in the collection it would leave: where it is, is said, and nothing is done", async () => {
+    const w = shelf();
+    await assert.rejects(w.file({ paper: "FINCH002", to: "To read", from: "Reading", confirm: "k-FINCH002.KREADING.KTOREAD1" }), /is not in Reading; it is in To read, Security › MPI\. Nothing was changed\. To put it into To read all the same, leave from out\./);
+    await assert.rejects(shelf({ isIn: [] }).file({ paper: "FINCH002", to: "To read", from: "Reading" }), /it is in no collection\./);
+    assert.deepEqual(w.moves, []);
+  });
+
+  test("what cannot be filed, or where to, is refused before anything is asked of Zotero's writer", async () => {
+    const w = shelf();
+    await assert.rejects(w.file({ paper: "sorting", to: "Reading" }), /“Sorting notes” is not in Zotero — it was opened in the Reader only/);
+    await assert.rejects(w.file({ paper: "FINCH002", to: "Quantum" }), /There is no collection "Quantum"/);
+    await assert.rejects(w.file({ paper: "FINCH002", to: "MPI" }), /"MPI" names 2 collections\. Say which by its full path/);
+    await assert.rejects(w.file({ paper: "FINCH002", to: "Reading", from: "reading" }), /Reading is both where it would leave and where it would go/);
+    await assert.rejects(w.file({ paper: "no such paper", to: "Reading" }), /There is no paper/);
+    await assert.rejects(shelf({ shelves: null }).file({ paper: "FINCH002", to: "Reading" }), /Zotero is not answering on the host\. Nothing was changed\./);
+    await assert.rejects(shelf({ isIn: null }).file({ paper: "FINCH002", to: "Reading" }), /Zotero has no “FINCH[^”]+” to file, or is not answering/);
+    assert.deepEqual(w.moves, []);
+  });
+
+  test("a change zotero.org would not take is the tool's failure, in its words", async () => {
+    const w = shelf({ move: async () => ({ ok: false, status: 502, error: "That paper changed in Zotero while this was in flight — try again." }) });
+    await assert.rejects(w.file({ paper: "FINCH002", to: "Reading", confirm: "k-FINCH002..KREADING" }), /^Error: That paper changed in Zotero while this was in flight — try again\. Nothing was changed\.$/);
   });
 });

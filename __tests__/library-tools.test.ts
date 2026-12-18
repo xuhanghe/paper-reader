@@ -1,7 +1,8 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { CARD_SECTIONS, cardFile, conversationsOf, emptyIndex, paperSources, type CardRecord, type KnowledgeIndex } from "../lib/knowledge.js";
-import { cardParts, findPaper, libraryTools, type LibraryDeps, type LibraryPaper } from "../lib/library-tools.js";
+import { cardParts, findPaper, libraryTools, type LibraryDeps, type LibraryPaper, type PaperText } from "../lib/library-tools.js";
+import type { OutlineEntry } from "../lib/pdf-text.js";
 import type { SearchDoc } from "../lib/search-index.js";
 import type { ThreadEntry } from "../lib/session-store.js";
 
@@ -77,22 +78,34 @@ const DOCS: SearchDoc[] = [
   { id: `note:${LARCH.id}:h1`, kind: "note", title: "should this be a setting", where: LARCH.title, text: "should this be a setting\nThe staging buffer is 1 GB", locator: { kind: "note", ...place, noteId: "h1", page: 7, text: "The staging buffer is 1 GB" } },
 ];
 
-function library(over: Partial<{ index: KnowledgeIndex; profile: string | null; zoteroAnswered: boolean; papers: LibraryPaper[] }> = {}) {
+type Made = Partial<{ index: KnowledgeIndex; profile: string | null; zoteroAnswered: boolean; papers: LibraryPaper[]; texts: Record<string, PaperText>; outlines: Record<string, OutlineEntry[]>; places: Map<string, { page?: number; at: number }>; docs: SearchDoc[]; now: () => number }>;
+function library(over: Made = {}) {
+  // Which papers' text was asked for, and whether only what is kept
+  const asked: [string, string][] = [];
   const index: KnowledgeIndex = over.index ?? { ...emptyIndex(), papers: { [LARCH.id]: RECORD }, profile: { fingerprint: "f", writtenAt: DAY + 6 * 86_400_000, model: "claude:opus" } };
   const profile = over.profile === undefined ? `---\nwritten: 2026-03-09\n---\n\n# Research profile\n\n## What I work on\n- 检查点：[LARCH](card:${LARCH.id})（3 问）` : over.profile;
   const deps: LibraryDeps = {
     papers: async () => ({ papers: over.papers ?? [LARCH, FINCH, UNREAD, LOCAL], zoteroAnswered: over.zoteroAnswered ?? true }),
-    docs: async () => DOCS,
+    docs: async () => over.docs ?? DOCS,
     knowledge: {
       readIndex: async () => index,
       readCard: async (id) => (id === LARCH.id ? cardFile(LARCH.id, RECORD, CARD_BODY) : null),
       readProfile: async () => profile,
     },
-    paperText: async (id) => (id === LARCH.id ? PAPER_TEXT : id === FINCH.id ? FINCH_TEXT : null),
+    paperText: async (paper, only) => {
+      asked.push([paper.id, only ?? "read"]);
+      if (over.texts?.[paper.id]) return over.texts[paper.id];
+      if (paper.id === LARCH.id) return { text: PAPER_TEXT };
+      if (paper.id === FINCH.id) return { text: FINCH_TEXT };
+      return { text: null, why: paper.zoteroKey ? "it has no PDF in Zotero" : "it is not in Zotero, and the text of such a paper is kept when it is opened in the Reader" };
+    },
+    outline: async (paper) => over.outlines?.[paper.id] ?? null,
+    places: async () => over.places ?? new Map(),
     thread: async (id) => (id === LARCH.id ? THREAD : []),
+    now: over.now ?? (() => DAY + 10 * 86_400_000),
   };
   const tools = libraryTools(deps);
-  return (name: string, args: Record<string, unknown> = {}) => tools.find((t) => t.name === name)!.run(args);
+  return Object.assign((name: string, args: Record<string, unknown> = {}) => tools.find((t) => t.name === name)!.run(args), { asked });
 }
 
 describe("naming a paper", () => {
@@ -145,9 +158,9 @@ describe("naming a paper", () => {
 });
 
 describe("the tools an assistant is given", () => {
-  test("are seven, each with a name the protocol takes and a schema of its own", () => {
+  test("are eight, each with a name the protocol takes and a schema of its own", () => {
     const tools = libraryTools({} as LibraryDeps);
-    assert.deepEqual(tools.map((t) => t.name), ["get_profile", "list_papers", "get_paper", "search_library", "search_paper_text", "read_paper", "read_conversation"]);
+    assert.deepEqual(tools.map((t) => t.name), ["get_profile", "list_papers", "get_paper", "search_library", "search_paper_text", "read_paper", "read_conversation", "activity"]);
     for (const tool of tools) {
       assert.match(tool.name, /^[a-z_]{1,64}$/);
       assert.equal(tool.inputSchema.type, "object");
@@ -165,6 +178,15 @@ describe("get_profile", () => {
     assert.ok(!out.includes("---"));
   });
 
+  test("left as it was by a later pass, it says when it was last looked at: its date is of the last change", async () => {
+    const index: KnowledgeIndex = { ...emptyIndex(), papers: { [LARCH.id]: RECORD }, profile: { fingerprint: "f", writtenAt: DAY + 6 * 86_400_000, model: "claude:opus" } };
+    const lookedAt = (run: Partial<NonNullable<KnowledgeIndex["lastRun"]>>) => library({ index: { ...index, lastRun: { startedAt: DAY + 10 * 86_400_000, written: 0, current: 1, failed: 0, profile: "current", by: "schedule", ...run } } })("get_profile");
+    assert.match(await lookedAt({}), /^\(Written 2026-03-09 by a model from 1 card; looked at again 2026-03-13 and left to stand, nothing new having been left on the papers since; a summary, not the record\.\)/);
+    // The pass that wrote it, or one the same day, adds nothing to say
+    assert.match(await lookedAt({ profile: "written" }), /^\(Written 2026-03-09 by a model from 1 card; a summary/);
+    assert.match(await lookedAt({ startedAt: DAY + 6 * 86_400_000 + 5000 }), /^\(Written 2026-03-09 by a model from 1 card; a summary/);
+  });
+
   test("says so when none has been written, with or without cards", async () => {
     assert.match(await library({ profile: null })("get_profile"), /No profile has been written yet, though there is 1 card/);
     assert.match(await library({ profile: null, index: emptyIndex() })("get_profile"), /Nothing has been distilled yet/);
@@ -178,7 +200,7 @@ describe("list_papers", () => {
     assert.equal(lines[0], "4 papers in the library: 1 with a card, 3 without.");
     assert.equal(lines[1], `- “${LARCH.title}” (paper id LARCH001) — Ortega, Novak · 2026 · in Security — card: 3 questions, last asked 2026-03-05`);
     assert.ok(lines.includes("- “Encrypted MPI on a Budget” (paper id ZZUNREAD) — Imani · 2025 · in MPI — no card"));
-    assert.ok(lines.includes("- “Sorting notes 小结” (paper id sorting-notes-博客-pdf) — no card"));
+    assert.ok(lines.includes("- “Sorting notes 小结” (paper id sorting-notes-博客-pdf) — not in Zotero: opened in the Reader only — no card"));
     assert.ok(!out.includes("never opened"));
   });
 
@@ -188,6 +210,18 @@ describe("list_papers", () => {
     assert.ok(!out.includes("LARCH001"));
     assert.ok(out.includes("  A study of encrypted MPI on small clusters, never opened."));
     assert.equal((await library()("list_papers", { status: "with_card" })).split("\n").length, 2);
+  });
+
+  test("where a paper appeared stands with its authors; one the library has no abstract of is shown by how it begins", async () => {
+    const BARE: LibraryPaper = { id: "BARE0003", zoteroKey: "BARE0003", title: "wren-camera-ready", opened: false };
+    const VENUED: LibraryPaper = { ...UNREAD, venue: "Proceedings of the 2031 Symposium on Small Clusters" };
+    const made = library({ papers: [VENUED, BARE], index: emptyIndex(), texts: { BARE0003: { text: "# wren-camera-ready\n\n[page 1]\nWREN: Private Inference for Small Transformers. Ada Quill. Abstract. We encode.\n\n[page 2]\nMore." } } });
+    const out = await made("list_papers", { abstracts: true });
+    assert.ok(out.includes("— Imani · 2025 · Proceedings of the 2031 Symposium on Small Clusters · in MPI — no card"));
+    assert.ok(out.includes("  (No abstract in the library; the paper begins:) WREN: Private Inference for Small Transformers. Ada Quill. Abstract. We encode."));
+    // Only a paper with no abstract has its text asked for
+    assert.deepEqual(made.asked, [["BARE0003", "read"]]);
+    assert.ok(!(await made("list_papers")).includes("the paper begins"));
   });
 
   test("narrowed by words in the title, authors or collections", async () => {
@@ -221,9 +255,31 @@ describe("get_paper", () => {
   test("a paper not worked on: what the library records of it, and that nothing of the user's is on it", async () => {
     const out = await library()("get_paper", { paper: "budget" });
     assert.match(out, /paper id ZZUNREAD/);
-    assert.match(out, /Its text is not on the host/);
+    assert.match(out, /Its text cannot be read here: it has no PDF in Zotero\./);
     assert.match(out, /No card: the user has left nothing on this paper yet/);
     assert.match(out, /Abstract \(the library's record\): A study of encrypted MPI on small clusters, never opened\./);
+  });
+
+  test("the sections the PDF lists for itself, each with its page, under the card or the abstract", async () => {
+    const outline: OutlineEntry[] = [{ title: "1 Introduction", depth: 1, page: 1 }, { title: "2 Design", depth: 1, page: 3 }, { title: "2.1 Deferred validation", depth: 2, page: 4 }, { title: "References", depth: 1 }];
+    const carded = await library({ outlines: { LARCH001: outline } })("get_paper", { paper: "LARCH001" });
+    assert.ok(carded.endsWith("- 调度器和它的代价模型。\n\nSections, as the PDF lists them:\n- 1 Introduction — p. 1\n- 2 Design — p. 3\n  - 2.1 Deferred validation — p. 4\n- References"), carded.slice(-300));
+    const plain = await library({ outlines: { FINCH002: outline } })("get_paper", { paper: "FINCH" });
+    assert.match(plain, /Abstract \(the library's record\): Allreduce on ciphertexts\.\n\nSections, as the PDF lists them:\n- 1 Introduction — p\. 1/);
+  });
+
+  test("a long list of sections is given by its chapters; a PDF that lists none is said to; with no PDF nothing is said", async () => {
+    const book: OutlineEntry[] = Array.from({ length: 12 }, (_, i) => [{ title: `Chapter ${i + 1}`, depth: 1, page: i * 30 + 1 }, ...Array.from({ length: 4 }, (_, j) => ({ title: `${i + 1}.${j + 1} A part`, depth: 2, page: i * 30 + j * 5 + 2 }))]).flat();
+    const long = await library({ outlines: { FINCH002: book } })("get_paper", { paper: "FINCH" });
+    assert.ok(long.includes("- Chapter 12 — p. 331") && !long.includes("A part"));
+    assert.match(await library({ outlines: { FINCH002: [] } })("get_paper", { paper: "FINCH" }), /\n\nThe PDF lists no sections of its own\.$/);
+    assert.ok(!(await library()("get_paper", { paper: "FINCH" })).includes("ections"));
+  });
+
+  test("a paper the library has no abstract of is shown by how it begins", async () => {
+    const BARE: LibraryPaper = { id: "BARE0003", zoteroKey: "BARE0003", title: "wren-camera-ready", opened: false };
+    const out = await library({ papers: [BARE], index: emptyIndex(), texts: { BARE0003: { text: "# wren-camera-ready\n\n[page 1]\nWREN: Private Inference for Small Transformers. Abstract. We encode.\n\n[page 2]\nMore." } } })("get_paper", { paper: "wren" });
+    assert.match(out, /Its text is here: 2 pages \(read_paper\)\.\nNo card: [^\n]+\n\nThe library has no abstract of it\. It begins: WREN: Private Inference for Small Transformers\. Abstract\. We encode\.$/);
   });
 
   test("a paper that is not there is the tool's failure, to be read and tried again", async () => {
@@ -284,15 +340,39 @@ describe("search_paper_text", () => {
     assert.ok(out.includes("(paper id FINCH002) — 1 match\n  [p. 1]"));
   });
 
+  test("every paper is searched, opened in the Reader or not, each read in turn", async () => {
+    const made = library({ texts: { ZZUNREAD: { text: "# E\n\n[page 1]\nAbstract.\n\n[page 3]\nEncryption costs each of the ranks a fifth of its time." } } });
+    const out = await made("search_paper_text", { query: "ranks" });
+    assert.match(out, /^"ranks" in the text of 3 papers: 1 match in 1 paper\./);
+    assert.ok(out.includes("“Encrypted MPI on a Budget” (paper id ZZUNREAD) — 1 match\n  [p. 3] Encryption costs each of the ranks"));
+    assert.match(out, /\(Not searched, having no text here: 1 paper — “Sorting notes 小结”\. get_paper says why for any one\.\)$/);
+    assert.deepEqual(made.asked, [["LARCH001", "read"], ["FINCH002", "read"], ["ZZUNREAD", "read"], ["sorting-notes-博客-pdf", "read"]]);
+  });
+
+  test("past the time an answer may take, no more PDFs are read: what is kept already is searched", async () => {
+    // Each look at the clock is six seconds on
+    let clock = 0;
+    const made = library({ now: () => (clock += 6000) });
+    await made("search_paper_text", { query: "CRC" });
+    assert.deepEqual(made.asked.map(([, how]) => how), ["read", "read", "read", "kept"]);
+    // One paper named is read whatever the time
+    made.asked.length = 0;
+    clock = 10 ** 9;
+    await made("search_paper_text", { query: "CRC", paper: "FINCH" });
+    assert.deepEqual(made.asked, [["FINCH002", "read"]]);
+  });
+
   test("when the phrase is nowhere, the pages holding all of its words", async () => {
     const out = await library()("search_paper_text", { query: "restart validation CRC", paper: "FINCH" });
     assert.match(out, /^The exact phrase "restart validation CRC" occurs nowhere in “FINCH/);
     assert.ok(out.includes("[p. 1]"));
   });
 
-  test("a paper never opened has no text here, and a word in no paper is said to be in none", async () => {
-    assert.match(await library()("search_paper_text", { query: "ranks", paper: "ZZUNREAD" }), /is not on the host/);
-    assert.match(await library()("search_paper_text", { query: "量子纠缠" }), /^No "量子纠缠" in the text of 2 papers\./);
+  test("a paper with no PDF has no text here, and a word in no paper is said to be in none", async () => {
+    assert.match(await library()("search_paper_text", { query: "ranks", paper: "ZZUNREAD" }), /^The text of “Encrypted MPI on a Budget” \(paper id ZZUNREAD\) cannot be read here: it has no PDF in Zotero\.$/);
+    const none = await library()("search_paper_text", { query: "量子纠缠" });
+    assert.match(none, /^No "量子纠缠" in the text of 2 papers\./);
+    assert.match(none, /\(Not searched, having no text here: 2 papers — “Encrypted MPI on a Budget”, “Sorting notes 小结”\. get_paper says why for any one\.\)$/);
   });
 });
 
@@ -310,15 +390,16 @@ describe("read_paper", () => {
 
   test("a long stretch is stopped at a page, to be read on from", async () => {
     const long = ["# L", ...Array.from({ length: 12 }, (_, i) => `\n[page ${i + 1}]\n${"word ".repeat(1000)}`)].join("\n");
-    const tools = libraryTools({ papers: async () => ({ papers: [FINCH], zoteroAnswered: true }), paperText: async () => long } as unknown as LibraryDeps);
+    const tools = libraryTools({ papers: async () => ({ papers: [FINCH], zoteroAnswered: true }), paperText: async () => ({ text: long }) } as unknown as LibraryDeps);
     const out = await tools.find((t) => t.name === "read_paper")!.run({ paper: "FINCH", from_page: 1, to_page: 12 });
     assert.match(out, /pages 1–3 of 12/);
     assert.match(out, /\(Only pages 1–8: 8 at a time\.\)/);
     assert.match(out, /\(Stopped before page 4 to keep this short; read on from there\.\)/);
   });
 
-  test("a paper never opened has no text to read", async () => {
-    assert.match(await library()("read_paper", { paper: "ZZUNREAD" }), /is not on the host: it is extracted the first time the paper is opened in the Reader\./);
+  test("a paper with no PDF, or one that is not in Zotero, has no text to read, and why is said", async () => {
+    assert.match(await library()("read_paper", { paper: "ZZUNREAD" }), /cannot be read here: it has no PDF in Zotero\.$/);
+    assert.match(await library()("read_paper", { paper: "sorting" }), /cannot be read here: it is not in Zotero, and the text of such a paper is kept when it is opened in the Reader\.$/);
   });
 });
 
@@ -373,6 +454,48 @@ describe("read_conversation", () => {
 
   test("a paper nothing was asked about", async () => {
     assert.match(await library()("read_conversation", { paper: "FINCH" }), /The user has asked nothing about “FINCH/);
+  });
+});
+
+describe("activity", () => {
+  const MARK: SearchDoc = { id: "note:LARCH001:h2", kind: "note", title: "why 1 GB", where: LARCH.title, text: "why 1 GB", locator: { kind: "note", ...place, noteId: "h2", page: 7 }, at: DAY + 86_400_000 + 60_000 };
+  const OLD_MARK: SearchDoc = { ...MARK, id: "note:LARCH001:h0", at: DAY - 40 * 86_400_000 };
+  const ZOTERO_MARK: SearchDoc = { ...MARK, id: "note:FINCH002:zotero-A", locator: { kind: "note", paperId: FINCH.id, title: FINCH.title, zoteroKey: FINCH.zoteroKey, noteId: "zotero-A" }, at: DAY + 3 * 86_400_000 };
+  const ADDED: LibraryPaper = { ...UNREAD, addedAt: DAY + 4 * 86_400_000 };
+  const made = (over: Made = {}) => library({ docs: [...DOCS, MARK, OLD_MARK, ZOTERO_MARK], papers: [LARCH, FINCH, ADDED, LOCAL], places: new Map([["LARCH001", { page: 8, at: DAY + 2 * 86_400_000 + 3_600_000 }], ["sorting-notes-博客-pdf", { page: 2, at: DAY + 86_400_000 }], ["FINCH002", { at: DAY - 30 * 86_400_000 }]]), ...over });
+
+  test("what was asked, marked and read in the days named, the latest paper first, and what was added", async () => {
+    const out = await made()("activity", { since: "2026-03-03", until: "2026-03-07" });
+    assert.deepEqual(out.split("\n"), [
+      "2026-03-03 to 2026-03-07: 3 papers worked on, 1 added.",
+      "",
+      "Worked on, the latest first:",
+      `- “${FINCH.title}” (paper id FINCH002) — 1 highlight or note`,
+      `- “${LARCH.title}” (paper id LARCH001) — 3 questions (turns 13, 16, 32) · 1 highlight or note · reading stopped at p. 8 on 2026-03-05`,
+      "- “Sorting notes 小结” (paper id sorting-notes-博客-pdf) — reading stopped at p. 2 on 2026-03-04",
+      "",
+      "Added to the library:",
+      "- “Encrypted MPI on a Budget” (paper id ZZUNREAD) — 2026-03-07 — Imani · 2025 · in MPI",
+    ]);
+  });
+
+  test("a day is all of that day, and nothing outside the days is counted", async () => {
+    const first = await made()("activity", { since: "2026-03-03", until: "2026-03-03" });
+    assert.equal(first, `2026-03-03 to 2026-03-03: 1 paper worked on, 0 added.\n\nWorked on, the latest first:\n- “${LARCH.title}” (paper id LARCH001) — 1 question (turn 13)`);
+    assert.equal(await made()("activity", { since: "2026-01-01", until: "2026-01-10" }), "Nothing from 2026-01-01 to 2026-01-10: no question, highlight or note, no paper read further, none added.");
+    // Reading that stopped in those days is all there is of a paper only read
+    assert.equal(await made()("activity", { since: "2026-02-01", until: "2026-02-01" }), `2026-02-01 to 2026-02-01: 1 paper worked on, 0 added.\n\nWorked on, the latest first:\n- “${FINCH.title}” (paper id FINCH002) — reading stopped on 2026-02-01`);
+  });
+
+  test("with no days named: the seven up to today", async () => {
+    // Today is 2026-03-13: the week begins on the 7th, when the paper was added
+    assert.match(await made()("activity"), /^2026-03-07 to 2026-03-13: 0 papers worked on, 1 added\./);
+    assert.match(await made({ now: () => DAY + 3 * 86_400_000 - 1 })("activity"), /^2026-02-28 to 2026-03-06: 2 papers worked on, 0 added\./);
+  });
+
+  test("a date that is none, or days the wrong way round, is said", async () => {
+    await assert.rejects(made()("activity", { since: "last week" }), /"last week" is not a date\. Give the first day as YYYY-MM-DD\./);
+    await assert.rejects(made()("activity", { since: "2026-03-09", until: "2026-03-01" }), /2026-03-09 is after 2026-03-01/);
   });
 });
 

@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { loadReadingPosition, resumeOffset, saveReadingPosition, trim } from "../lib/reading-position.js";
+import { loadReadingPosition, readingPlaces, resumeOffset, saveReadingPosition, trim } from "../lib/reading-position.js";
 
 function installStorage() {
   const store = new Map<string, string>();
@@ -107,5 +107,24 @@ describe("the same place in a paper on another device", () => {
   test("a position saved before heights were kept is used as it is", () => {
     assert.equal(resumeOffset({ scrollTop: 10_000 }, 30_000), 10_000);
     assert.equal(resumeOffset({ scrollTop: 10_000, height: 40_000 }, 0), 10_000);
+  });
+});
+
+describe("where reading stopped, as the host reads it off what the browsers keep", () => {
+  test("each paper's page and when; read in the Workspace it is the same paper, and the later place stands", () => {
+    const places = readingPlaces({
+      LARCH001: { scrollTop: 900, scrollLeft: 0, scale: "page-width", page: 7, at: 2000 },
+      "workspace:LARCH001": { scrollTop: 100, scrollLeft: 0, scale: 1, page: 2, at: 1000 },
+      "workspace:FINCH002": { scrollTop: 100, scrollLeft: 0, scale: 1, page: 3, at: 3000 },
+      FINCH002: { scrollTop: 0, scrollLeft: 0, scale: 1, at: 500 },
+    });
+    assert.deepEqual([...places], [["LARCH001", { at: 2000, page: 7 }], ["FINCH002", { at: 3000, page: 3 }]]);
+  });
+
+  test("an entry with no time, and anything that is not the stored value, gives nothing", () => {
+    assert.equal(readingPlaces({ A: { scrollTop: 5 }, B: null, C: { at: "yesterday" } }).size, 0);
+    assert.equal(readingPlaces(null).size, 0);
+    assert.equal(readingPlaces("[]").size, 0);
+    assert.deepEqual([...readingPlaces({ A: { at: 10, page: 0 } })], [["A", { at: 10 }]]);
   });
 });

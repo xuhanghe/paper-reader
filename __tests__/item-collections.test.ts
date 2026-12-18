@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { trail } from "../app/api/zotero/item-collections/route.js";
+import { collectionTrails, trail } from "../lib/zotero-collections.js";
 
 type Collection = { key: string; data?: { name?: string; parentCollection?: string | false } };
 
@@ -36,5 +36,21 @@ describe("collection trail", () => {
     const names = trail("A", map);
     assert.ok(names.length <= 12);
     assert.ok(names.includes("One"));
+  });
+});
+
+describe("every collection by its path", () => {
+  test("each under its parents, in the order of the paths, one with no name left out", () => {
+    const collections: Collection[] = [
+      { key: "C", data: { name: "Reading", parentCollection: false } },
+      { key: "B", data: { name: "MPI", parentCollection: "A" } },
+      { key: "A", data: { name: "Security", parentCollection: false } },
+      { key: "D", data: {} },
+    ];
+    assert.deepEqual(collectionTrails(collections), [
+      { id: "C", path: ["Reading"] },
+      { id: "A", path: ["Security"] },
+      { id: "B", path: ["Security", "MPI"] },
+    ]);
   });
 });

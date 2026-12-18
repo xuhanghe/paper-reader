@@ -81,6 +81,14 @@ describe("the tools", () => {
     assert.equal("writes" in tools[2], false);
   });
 
+  test("one that changes what is already there is said to do more than add", async () => {
+    const moves: McpServer = { ...server, tools: [...server.tools, { name: "move", title: "Move", description: "Moves.", inputSchema: { type: "object" }, writes: true, changes: true, run: async () => "moved" }] };
+    const { result } = bodyOf(await answerMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, moves));
+    const tools = result!.tools as { name: string; annotations: Record<string, unknown> }[];
+    assert.deepEqual(tools.find((t) => t.name === "move")!.annotations, { title: "Move", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true });
+    assert.equal("changes" in tools.find((t) => t.name === "move")!, false);
+  });
+
   test("a call is answered with what the tool found, as text", async () => {
     const { result } = bodyOf(await ask("tools/call", { name: "echo", arguments: { words: "你好" } }));
     assert.deepEqual(result, { content: [{ type: "text", text: "You said 你好" }], isError: false });

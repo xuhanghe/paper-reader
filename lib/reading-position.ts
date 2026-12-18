@@ -24,7 +24,8 @@ export type ReadingPosition = {
   height?: number;
 };
 
-const KEY = "paper-reader:reading-positions:v1";
+export const READING_POSITIONS_KEY = "paper-reader:reading-positions:v1";
+const KEY = READING_POSITIONS_KEY;
 // Enough for a long session's worth of papers; the oldest fall off the end so
 // a years-old library can't grow this without bound.
 const MAX_ENTRIES = 80;
@@ -85,4 +86,21 @@ export function trim(all: Stored, max = MAX_ENTRIES): Stored {
   if (entries.length <= max) return all;
   const newest = entries.sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0)).slice(0, max);
   return Object.fromEntries(newest);
+}
+
+/**
+ * Where reading stopped in each paper and when, from the stored value as it
+ * is — the host reads it off the copy the browsers keep there. A paper read
+ * in the Workspace counts as that paper; of the two places, the later.
+ */
+export function readingPlaces(stored: unknown): Map<string, { page?: number; at: number }> {
+  const places = new Map<string, { page?: number; at: number }>();
+  if (!stored || typeof stored !== "object") return places;
+  for (const [key, entry] of Object.entries(stored as Stored)) {
+    if (!entry || typeof entry.at !== "number" || !(entry.at > 0)) continue;
+    const paper = key.replace(/^workspace:/, "");
+    if ((places.get(paper)?.at ?? 0) >= entry.at) continue;
+    places.set(paper, { at: entry.at, ...(typeof entry.page === "number" && entry.page > 0 ? { page: entry.page } : {}) });
+  }
+  return places;
 }
