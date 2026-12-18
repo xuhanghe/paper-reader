@@ -84,13 +84,13 @@ async function zoteroPages(query: string, maxPages = 30): Promise<ZoteroItem[]> 
   return out;
 }
 
-type ZoteroLibrary = {
+export type ZoteroLibrary = {
   items: Map<string, { title: string; authors: string; year: string; abstract: string; collections: string[] }>;
   notes: { key: string; parent: string; text: string }[];
   annotations: { key: string; paper: string; text: string; comment: string; page?: number }[];
 };
 
-async function readZotero(): Promise<ZoteroLibrary | null> {
+export async function readZotero(): Promise<ZoteroLibrary | null> {
   try {
     const [top, collections, notes, attachments, annotations] = await Promise.all([
       zoteroPages("items/top"),
@@ -145,9 +145,10 @@ const mapLines = (node: MindmapNode | null | undefined, depth = 0, out: string[]
 
 // The app's own folders beside the papers' (a folder with no state.json is
 // passed over anyway)
-const NOT_PAPERS = new Set(["_trace", "_search", "_ui-state"]);
+const NOT_PAPERS = new Set(["_trace", "_search", "_ui-state", "_knowledge"]);
 
-async function sessionIds(): Promise<string[]> {
+/** The papers that have a folder of their own: every one opened in the Reader. */
+export async function sessionIds(): Promise<string[]> {
   try {
     const entries = await readdir(SESSIONS_ROOT, { withFileTypes: true });
     return entries.filter((e) => e.isDirectory() && !NOT_PAPERS.has(e.name) && !e.name.startsWith(".")).map((e) => e.name);
@@ -459,7 +460,7 @@ export async function buildSearchIndex(workspaces: WorkspaceInput[]): Promise<Se
   return buildRankIndex([...library, ...workspace]);
 }
 
-/** For a test: forget what was cached. */
+/** Forget what was cached: the library has just been added to, or a test starts clean. */
 export function forgetSearchCache() {
   libraryCache = null;
 }

@@ -2,6 +2,7 @@
 import type { AskKind, SelectionIntent } from "@/lib/prompts";
 import { useRef, useState, useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { extractZoteroItemText } from "@/lib/extract-text";
+import { PAPER_TEXT_CHARS } from "@/lib/pdf-text";
 import { isStale, mergeTakeaways } from "@/lib/takeaways";
 import type { Highlight, PdfRects } from "@/types/session";
 import dynamic from "next/dynamic";
@@ -1275,7 +1276,7 @@ export default function Home() {
       }
       if (cancelled) return;
       if (!have.hasText) {
-        const text = await pdfViewerRef.current?.getDocumentText(150000);
+        const text = await pdfViewerRef.current?.getDocumentText(PAPER_TEXT_CHARS);
         if (cancelled) return;
         if (!text?.trim()) {
           if (++tries < 15) setTimeout(attempt, 900);
@@ -1543,6 +1544,7 @@ export default function Home() {
         <nav className="pr-surface-switch" aria-label="Application surface">
           <Link href="/" className="active" aria-current="page">Reader</Link>
           <Link href="/workspace">Workspace</Link>
+          <Link href="/knowledge">Knowledge</Link>
         </nav>
 
         <div className="pr-reader-actions">

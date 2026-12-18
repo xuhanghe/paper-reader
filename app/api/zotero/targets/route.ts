@@ -1,30 +1,11 @@
-export const runtime = "nodejs";
+import { zoteroTargets } from "@/lib/zotero-save";
 
-const CONNECTOR_BASE = process.env.ZOTERO_CONNECTOR_URL || "http://127.0.0.1:23119";
+export const runtime = "nodejs";
 
 // Collection tree for the "save to Zotero" picker, via the connector API
 // (the same list the Zotero browser extension shows)
 export async function GET() {
-  try {
-    const res = await fetch(`${CONNECTOR_BASE}/connector/getSelectedCollection`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-      signal: AbortSignal.timeout(4000),
-      cache: "no-store",
-    });
-    if (!res.ok) {
-      return Response.json({ error: `Zotero responded with ${res.status}` }, { status: 502 });
-    }
-    const data = await res.json();
-    return Response.json({
-      targets: data.targets ?? [],
-      current: data.id ? `C${data.id}` : "L1",
-    });
-  } catch {
-    return Response.json(
-      { error: "Could not reach Zotero. Make sure Zotero is running." },
-      { status: 502 }
-    );
-  }
+  const outcome = await zoteroTargets();
+  if (!outcome.ok) return Response.json({ error: outcome.error }, { status: 502 });
+  return Response.json({ targets: outcome.targets, current: outcome.current });
 }

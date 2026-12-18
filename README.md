@@ -128,6 +128,72 @@ its workspace while you look at another. Markdown notes edit and preview in
 place, and a conversation exports to a Markdown file for another agent or
 machine.
 
+**A knowledge base of what you have read.** *Knowledge*, beside Reader and
+Workspace, holds one card for every paper you have left something on — a
+question, a highlight, a note — and one profile of your reading across all of
+them. A card says what the paper is and what you did with it: what you dug
+into, what you came to understand, where you were stuck, your own reactions,
+what is still open. It keeps apart what you said, what a model told you and
+what the paper claims, and every line ends with the turns and pages it rests
+on, which open that question or that page in the Reader. The profile says what
+you work on, what you are after now, what you know and what is shaky, and how
+you read — the page an agent should read first before it helps you think.
+
+Cards are written by a model (Claude, reading files and nothing else) from the
+record of your reading, and written again when that record has moved on:
+*Update now* does it by hand, and a [hosted reader](#host-it-on-another-machine)
+does it by itself every night. They are plain Markdown files in
+`.paper-reader-sessions/_knowledge/` — `profile.md`, `papers/<id>.md` — and
+never the record themselves: delete them and they are written again.
+
+**Your library, as a connector.** An assistant you talk to somewhere else can
+read all of this: the reader serves it at `/api/mcp` over the Model Context
+Protocol. It gets tools that only read — your profile, the list of papers,
+one paper's card, a search over everything you left on the papers, a search
+of the papers' own text, a paper's pages, your conversations as they were
+had, your collections — and is told to start from the notebook, go to the
+record for the evidence, and keep apart what you wrote, what a model answered
+and what a paper says.
+
+One tool writes: `add_paper` puts a paper into Zotero, the way the Reader's
+own "save to Zotero" does. It takes a PDF and the collection to file it
+under; Zotero works out the title and authors, and the text is kept so the
+assistant can read the paper at once. The PDF is a file on the machine the
+assistant runs on — one you downloaded, or one a publisher hands to nothing
+but a browser — or an arXiv id or a link the reader fetches it from. A file
+is not something the reader can open from where it is, so the assistant sends
+it: the tool answers with the `curl` command that posts it to
+`/api/mcp/file`, and `scripts/library-connector.mjs` sends it by itself. A
+paper already in the library is not added twice. It only ever adds: nothing
+in the library can be changed or removed through the connector.
+
+Where the reader itself fetches from is limited on purpose. An assistant picks the address,
+and an assistant that has read a page or a paper written to mislead it could
+be talked into "adding" an address of the writer's own with your notes
+spelled out in it. So a paper is fetched only from where papers are
+published — arXiv, OpenReview, the ACL Anthology, IACR ePrint, USENIX, PMLR,
+NeurIPS, CVF, ACM, IEEE and the like (`PAPER_SOURCES` in
+`lib/library-actions.ts`) — and no redirect leads away from them.
+`PAPER_READER_CONNECTOR_ADD=any` lifts that: any public address then, and web
+pages too (`as: "page"`, rendered to a PDF as "open a URL" does), though
+still never the host itself, its network or the tailnet. `off` leaves the
+tool out, and the assistant with tools that only read.
+
+*Connect an assistant* at the foot of the Knowledge page has the command for
+your reader's address:
+
+```
+claude mcp add --transport http --scope user paper-reader https://<your reader>/api/mcp
+```
+
+That is Claude Code, in a terminal or an editor. For an assistant that starts
+its connectors as programs on your machine — the Claude desktop app's chat —
+`scripts/library-connector.mjs` stands in between: `node
+scripts/library-connector.mjs https://<your reader>/api/mcp`. Either way the
+assistant must be on a device that can open the reader itself: whoever may
+open the Reader may connect, and nobody else. A connector added on claude.ai
+is called from Anthropic's servers, which cannot reach a reader kept private.
+
 ---
 
 ## Requirements
@@ -261,6 +327,9 @@ All optional, in `.env.local`:
 | `OPENCODE_IDLE_MS` | `900000` | Shut the server down after this long idle |
 | `OPENCODE_TIMEOUT_MS` | `180000` | Give up on a single answer after this long |
 | `PAPER_READER_ALLOWED_LOGINS` | — | The Tailscale logins a [hosted reader](#host-it-on-another-machine) answers; unset, there is no check |
+| `PAPER_READER_KNOWLEDGE_AT` | `03:30` hosted, else off | The time of day the knowledge base is brought up to date by itself; `off` for never |
+| `PAPER_READER_KNOWLEDGE_MODEL` | `claude:opus` | The Claude model that writes the cards and the profile |
+| `PAPER_READER_CONNECTOR_ADD` | papers from where they are published | What a connected assistant may add to the library: `any` for any public address and web pages too, `off` for nothing |
 
 ---
 
@@ -322,6 +391,8 @@ app/
   api/paper/            text extraction and page snapshots
   api/mindmap/          paper map generation
   api/takeaways/        one conversation, summarised
+  api/knowledge/        the knowledge base: its cards, its profile, a pass over them
+  api/mcp/              the library as a connector: MCP over HTTP, and where an assistant sends a PDF of its own
   api/fetch-page/       reading a URL
 components/
   PdfViewer.tsx         pdf.js viewer, ink-snapped bands, region capture
@@ -333,6 +404,7 @@ components/
   AgentPicker.tsx       agent, model and effort
   WorkspaceShell.tsx    the Workspace: workspaces, project tree, documents
   WorkspaceAgent.tsx    the Workspace's agent
+  KnowledgeShell.tsx    the knowledge base, read
 lib/
   highlight-dom.ts      whitespace-insensitive passage matching and painting
   providers.ts          claude / codex / opencode / custom
@@ -343,6 +415,17 @@ lib/
   opencode-server.ts    headless server lifecycle
   mcp-config.ts         Zotero MCP, rendered per provider
   session-store.ts      the per-paper directory layout
+  knowledge.ts          a paper's card and the profile: what they are written from, what is asked of the model
+  knowledge-digest.ts   one pass: the cards behind their sources, then the profile
+  knowledge-run.ts      the pass over this library, one at a time, and nightly
+  library-tools.ts      what an assistant outside the Reader reads the library with
+  library-actions.ts    what it adds to the library with: a paper, as a file or by its address
+  library-source.ts     this library, handed to those tools
+  zotero-save.ts        saving into Zotero and finding it there again, for the Reader and the connector alike
+  fetch-page.ts         a URL as HTML or as a PDF, plainly or through Chrome
+  public-url.ts         fetching an address someone else chose: public ones only
+  pdf-text.ts           a PDF's text as the Reader keeps it, the same in the viewer and on the server
+  mcp.ts                the Model Context Protocol, for a server with tools only
   zotero-server.ts      local + web Zotero APIs
 ```
 
@@ -387,6 +470,8 @@ What changes when the browser is not on the machine the server runs on:
 - **What an older address remembered is brought over once.** State kept by a browser under another address (`localhost`, before the move) is not this copy. `/export-local-data.html` at the old address saves it to a file, and `/restore-local-data.html` at the new one puts it into the browser there; the next time the reader opens it goes to the host, and so to every device.
 - **Folders are the host's.** A workspace's folder is a path on the host, typed in; the "Choose…" buttons open their dialog on the host's screen, not yours. The same goes for the setup assistant's sign-in windows.
 - **Zotero is the host's.** New papers reach it through Zotero's own sync from wherever you save them.
+- **The connector is as private as the reader.** `/api/mcp` sits behind the same gate as every page: a request must come through Tailscale Serve carrying one of `PAPER_READER_ALLOWED_LOGINS`, so an assistant connects from your own devices on the tailnet and from nowhere else. What it adds goes into the host's Zotero, and from there to your other devices by Zotero's own sync.
+- **The knowledge base keeps itself up to date.** At 03:30 every night (`PAPER_READER_KNOWLEDGE_AT`) the host rewrites the cards of the papers read since, and the profile; if it was off at that hour, it does so when it is next up.
 
 ## Development
 

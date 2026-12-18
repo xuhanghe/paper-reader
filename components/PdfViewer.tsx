@@ -34,6 +34,7 @@ import { fittedTransform, parseScaleX } from "@/lib/text-layer-fit";
 import { highlightTint, DEFAULT_HIGHLIGHT_COLOR } from "@/lib/highlight-colors";
 import { isHighlightDeleteKey, isTextEditingTarget } from "@/lib/keys";
 import { nextZoomFrameScale, wheelDeltaPixels, wheelZoomTarget } from "@/lib/pdf-zoom";
+import { documentText } from "@/lib/pdf-text";
 import { HighlightPopover } from "./HighlightPopover";
 import type { Highlight } from "@/types/session";
 
@@ -2931,19 +2932,7 @@ export const PdfViewer = memo(forwardRef<PdfViewerHandle, Props>(function PdfVie
     async getDocumentText(maxChars = 60000) {
       const doc = pdfDocRef.current;
       if (!doc) return null;
-      let text = "";
-      for (let p = 1; p <= doc.numPages; p++) {
-        const page = await doc.getPage(p);
-        const content = await page.getTextContent();
-        const pageText = content.items
-          .map((item) => ("str" in item ? item.str : ""))
-          .join(" ")
-          .replace(/\u0000/g, " ")
-          .replace(/\s+/g, " ");
-        text += `\n\n[page ${p}]\n${pageText}`;
-        if (text.length >= maxChars) break;
-      }
-      return text.slice(0, maxChars);
+      return documentText(doc, maxChars);
     },
 
     async renderPageImages(pageNumbers: number[], scale = 1.35) {

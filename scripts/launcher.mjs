@@ -105,7 +105,7 @@ export function ownerNamed(env, envFile = "") {
 }
 
 // What a production build is made from
-const BUILD_SOURCES = ["app", "components", "hooks", "lib", "types", "public", "proxy.ts", "next.config.ts", "package.json", "package-lock.json", "tsconfig.json", "postcss.config.mjs"];
+const BUILD_SOURCES = ["app", "components", "hooks", "lib", "types", "public", "proxy.ts", "instrumentation.ts", "next.config.ts", "package.json", "package-lock.json", "tsconfig.json", "postcss.config.mjs"];
 
 /** No build yet, or something it is made from has changed since. */
 export function buildIsStale(root) {

@@ -1,5 +1,7 @@
 "use client";
 
+import { pageTextOf } from "@/lib/pdf-text";
+
 // Fetches a Zotero item's attachment and extracts plain text from it in the
 // browser — used to include a referenced paper as context in a question.
 export async function extractZoteroItemText(
@@ -34,12 +36,7 @@ export async function extractZoteroItemText(
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
       const content = await page.getTextContent();
-      const pageText = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ")
-        .replace(/\u0000/g, " ")
-        .replace(/\s+/g, " ");
-      text += `\n[page ${p}] ${pageText}`;
+      text += `\n[page ${p}] ${pageTextOf(content.items)}`;
       if (text.length >= maxChars) break;
     }
     doc.destroy();

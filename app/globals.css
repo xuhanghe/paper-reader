@@ -356,6 +356,20 @@ a:focus-visible {
 @media (max-width: 1180px) {
   .pr-app-bar { grid-template-columns: auto auto 1fr; }
 }
+/* A narrow window — a tablet held upright — keeps the bar on one line, and
+   it is the words that give way, never a control: the app's name and the
+   shortcut's hint first, then the labels beside the glyphs. */
+.pr-reader-actions > button, .pr-reader-actions > label { white-space: nowrap; flex: 0 0 auto; }
+@media (max-width: 1040px) {
+  .pr-brand strong { display: none; }
+  .pr-surface-switch a { min-width: 0; padding: 7px 11px; }
+  .pr-reader-actions { gap: 4px; }
+  .pr-capability-button kbd { display: none; }
+}
+@media (max-width: 800px) {
+  .pr-capability-button > span:not(.pr-setup-badge) { display: none; }
+  .pr-capability-button i { font-size: 13px; }
+}
 
 /* Reader UI type floor. The PDF page itself is intentionally excluded: its
    text continues to follow the viewer zoom, while navigation, library,

@@ -7,7 +7,9 @@
 import type { Locator } from "@/lib/search-index";
 import { parseChat } from "@/lib/workspace-chat";
 
-export type Surface = "reader" | "workspace";
+// The knowledge page holds no result of its own: from there every one is
+// across on another surface
+export type Surface = "reader" | "workspace" | "knowledge";
 export type { Locator };
 
 const PENDING = "paper-reader:pending-jump";
